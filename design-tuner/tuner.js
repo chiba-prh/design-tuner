@@ -680,7 +680,9 @@
       h('div', {}, h('b', {}, selected.tagName.toLowerCase()), ' ', (selected.textContent || '').trim().slice(0, 24)),
       h('code', {}, sel),
       h('div', { style: 'margin-top:4px' },
-        h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'))));
+        h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'), ' ',
+        h('button', { class: 'btn', disabled: !childOf(selected), title: childOf(selected) ? simple(childOf(selected)) : '中に要素がありません',
+          onclick: () => selectChild() }, '↓ 子要素を選ぶ'))));
 
     const opts = h('div', { class: 'opts' });
     const segScope = h('div', { class: 'seg' },
@@ -796,10 +798,27 @@
     return wrap;
   }
 
+  // 親へ上がったときの道筋を覚えておき、「子要素を選ぶ」でその子に戻る。覚えが無ければ、見えている最初の子
+  let childTrail = [];
+  const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  function childOf(el) {
+    if (!el) return null;
+    const back = childTrail[childTrail.length - 1];
+    if (back && back.parentElement === el && document.contains(back)) return back;
+    const kids = [...el.children].filter(c => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(c.tagName));
+    return kids.find(visible) || kids[0] || null;
+  }
   function selectParent() {
-    if (selected && selected.parentElement && selected.parentElement !== document.documentElement) {
-      selected = selected.parentElement; renderAll(); updateBoxes();
+    if (selected && selected.parentElement && selected.parentElement !== document.documentElement && selected.parentElement !== document.body) {
+      childTrail.push(selected);
+      selected = selected.parentElement; scope = 'one'; renderAll(); updateBoxes();
     }
+  }
+  function selectChild() {
+    const c = childOf(selected);
+    if (!c) return;
+    if (childTrail[childTrail.length - 1] === c) childTrail.pop(); else childTrail = [];
+    selected = c; scope = 'one'; renderAll(); updateBoxes();
   }
 
   // ---------- 依頼タブ ----------
@@ -856,7 +875,7 @@
     e.preventDefault(); e.stopPropagation();
     const el = e.target;
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
-    selected = el; scope = 'one';
+    selected = el; scope = 'one'; childTrail = [];
     hoverBox.style.display = 'none';
     tab = 'element';
     renderAll(); updateBoxes();
