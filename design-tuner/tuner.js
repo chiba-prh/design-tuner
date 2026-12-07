@@ -1264,7 +1264,8 @@
     chatRefs.push(ref);
     // 入れる先：最後にカーソルがあった欄（画面が作り直されていたら、開いているスレッドの欄 → 下の指示欄）
     const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
-    insertAtCaret(target, `[${circ(n)}${ref.desc}]`);
+    const t = snippetOf(el, 10);
+    insertAtCaret(target, `【${circ(n)}${kindOf(el)}${t ? `「${t}」` : ''}${sameKind && classSelector(el) ? '（同じ種類すべて）' : ''}】`);
     renderChatRefs(); updateBoxes();
   }
   function renderChatRefs() {
