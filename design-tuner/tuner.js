@@ -239,6 +239,8 @@
     .ctl .in input[type=text]{flex:1;width:100%}
     .ctl input[type=color]{width:28px;height:24px;padding:1px;flex:none}
     .ctl input[type=range]{width:100%;margin:2px 0 0}
+    .ctl input[type=range]:focus{outline:2px solid #1f6feb55;border-radius:4px}
+    .capmax{font-size:10px;color:#8c959f;text-align:right;line-height:1;margin-top:-1px}
     .ctl .stack{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
     .ctl select.tok{max-width:84px;flex:none;color:#57606a}
     .reset{border:0;background:transparent;color:#8c959f;cursor:pointer;padding:0;font-size:13px;visibility:hidden}
@@ -318,37 +320,62 @@
   }
 
   // ---------- 共通の入力部品 ----------
-  // 数値入力（↑↓キーで増減、Shift で10倍）＋スライダー
+  // 数値入力＋スライダー
+  // ・値の欄：↑↓キーで増減（Shift で10倍）
+  // ・スライダー：←→↑↓キーで1つずつ（px なら1px、Shift で10px）
+  // ・スライダーを右端まで動かして離す／上限を超える値を入れると、上限が1.5倍に広がる
   function lengthInput(value, onChange, opt = {}) {
     const text = h('input', { type: 'text', value: value ?? '', spellcheck: 'false' });
-    const range = h('input', { type: 'range' });
-    const syncRange = () => {
+    const range = h('input', { type: 'range', title: '←→キーで1つずつ動かせます（Shiftで10）。右端まで動かして離すと上限が広がります' });
+    const cap = h('div', { class: 'capmax' });
+    let hi = null, lastUnit = null;
+    const info = () => {
       const p = parseNum(text.value);
       const unit = p ? p.u : (opt.unit ?? 'px');
-      const step = opt.step ?? stepFor(unit, p ? p.n : 1);
-      const max = opt.max ?? maxFor(unit, p ? p.n : 1);
-      range.min = Math.min(opt.min ?? 0, p ? p.n : 0); range.max = Math.max(max, p ? p.n : 0); range.step = step;
+      return { p, unit, step: opt.step ?? stepFor(unit, p ? p.n : 1) };
+    };
+    const nice = (n, step) => { const g = step >= 1 ? 10 : step >= 0.05 ? 0.5 : 0.1; return round(Math.ceil(n / g) * g); };
+    const syncRange = () => {
+      const { p, unit, step } = info();
+      const base = opt.max ?? maxFor(unit, p ? p.n : 1);
+      if (unit !== lastUnit) { hi = base; lastUnit = unit; }
+      if (p && p.n >= hi) hi = nice(Math.max(p.n * 1.5, hi * 1.5), step);   // 上限に届いたら広げる
+      let lo = Math.min(opt.min ?? 0, p ? p.n : 0);
+      if (p && p.n < 0) lo = -nice(-p.n * 1.5, step);
+      range.min = lo; range.max = hi; range.step = step;
       range.disabled = !p;
       if (p) range.value = p.n;
+      cap.textContent = p ? `上限 ${round(hi)}${unit}` : '';
+    };
+    const setNum = n => {
+      const { p } = info();
+      text.value = round(n) + (p ? p.u : (opt.unit ?? 'px'));
+      onChange(text.value); syncRange();
     };
     syncRange();
     text.addEventListener('change', () => { onChange(text.value.trim()); syncRange(); });
     text.addEventListener('keydown', e => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-      const p = parseNum(text.value);
+      const { p, step } = info();
       if (!p) return;
       e.preventDefault();
-      const base = opt.step ?? stepFor(p.u, p.n);
-      const d = (e.key === 'ArrowUp' ? 1 : -1) * base * (e.shiftKey ? 10 : 1);
-      text.value = round(p.n + d) + (p.u || opt.unit || '');
-      onChange(text.value); syncRange();
+      setNum(p.n + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
     });
-    range.addEventListener('input', () => {
-      const p = parseNum(text.value);
-      text.value = round(+range.value) + (p ? p.u : (opt.unit || 'px'));
+    range.addEventListener('keydown', e => {
+      const dir = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+      if (!dir) return;
+      const { p, step } = info();
+      if (!p) return;
+      e.preventDefault(); e.stopPropagation();
+      setNum(p.n + dir * step * (e.shiftKey ? 10 : 1));
+    });
+    range.addEventListener('input', () => {   // ドラッグ中は目盛りを変えない
+      const { p } = info();
+      text.value = round(+range.value) + (p ? p.u : (opt.unit ?? 'px'));
       onChange(text.value);
     });
-    const wrap = h('div', { class: 'stack' }, text, range);
+    range.addEventListener('change', syncRange);   // 離したとき、右端なら上限を広げる
+    const wrap = h('div', { class: 'stack' }, text, range, cap);
     wrap.setValue = v => { text.value = v ?? ''; syncRange(); };
     return wrap;
   }
