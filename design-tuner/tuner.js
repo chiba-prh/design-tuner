@@ -673,13 +673,13 @@
     const x = parseNum(a || '0'), y = parseNum(b || '0');
     return { x: x ? x.n : 0, y: y ? y.n : 0 };
   };
-  function setTranslate(x, y, sel) {
+  function setTranslate(x, y, sel, keepFields = false) {
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
     // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
     const r = rules[media][sel];
     if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
     if (moveRefs) {
-      moveRefs.xi.value = round(x) + 'px'; moveRefs.yi.value = round(y) + 'px';
+      if (!keepFields) { moveRefs.xi.value = round(x) + 'px'; moveRefs.yi.value = round(y) + 'px'; }
       moveRefs.row.classList.toggle('changed', !!(x || y));
     }
   }
@@ -693,19 +693,26 @@
     const { x, y } = parseTranslate(ruleFor(media, sel).translate);
     const xi = h('input', { type: 'text', value: x + 'px', title: '横（右がプラス）' });
     const yi = h('input', { type: 'text', value: y + 'px', title: '縦（下がプラス）' });
-    const commit = () => { const a = parseNum(xi.value) || { n: 0 }, b = parseNum(yi.value) || { n: 0 }; setTranslate(a.n, b.n, sel); };
+    // 空欄は 0（元の位置）。打っている途中もその都度反映し、欄を離れたら「0px」のように整える
+    const val = v => (String(v).trim() === '' ? 0 : (parseNum(v) ? parseNum(v).n : null));
+    const commit = (live = false) => {
+      const a = val(xi.value), b = val(yi.value);
+      if (a === null || b === null) return;   // 「-」だけなど、打っている途中
+      setTranslate(a, b, sel, live);
+    };
     for (const i of [xi, yi]) {
-      i.addEventListener('change', commit);
+      i.addEventListener('input', () => commit(true));
+      i.addEventListener('change', () => commit(false));
       i.addEventListener('keydown', e => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        const n = parseNum(i.value); if (!n) return;
+        const n = parseNum(i.value) || { n: 0 };
         e.preventDefault();
         i.value = round(n.n + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)) + 'px';
         commit();
       });
     }
     const row = h('div', { class: 'ctl' + (x || y ? ' changed' : '') },
-      h('div', { class: 'lab' }, '位置をずらす', h('small', {}, 'translate')),
+      h('div', { class: 'lab' }, '元の位置からのずれ', h('small', {}, 'translate')),
       h('div', { class: 'in move' }, h('span', {}, '横'), xi, h('span', {}, '縦'), yi),
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
