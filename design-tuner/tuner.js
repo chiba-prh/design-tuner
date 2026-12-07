@@ -263,6 +263,15 @@
     .hint{color:#57606a;line-height:1.6;margin:4px 0}
     .warn{color:#9a6700;background:#fff8c5;border:1px solid #eedc82;border-radius:6px;padding:6px 8px;line-height:1.5;margin:6px 0}
     .pick{width:100%;margin-bottom:8px}
+    details.grp{border-top:1px solid #eaeef2}
+    details.grp>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;padding:8px 0 6px;font-size:11px;color:#57606a;letter-spacing:.05em;user-select:none}
+    details.grp>summary::-webkit-details-marker{display:none}
+    details.grp>summary::before{content:'▸';color:#8c959f;width:10px}
+    details.grp[open]>summary::before{content:'▾'}
+    details.grp>summary:hover{color:#1f6feb}
+    .gname{font-weight:700;line-height:1.5}
+    .gprev{color:#8c959f;font-size:10px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+    details.grp[open] .gprev{display:none}
     .tool{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
     .inspect{display:inline-flex;align-items:center;gap:6px;border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;color:#1f2328}
     .inspect:hover{background:#f3f4f6}
@@ -490,9 +499,28 @@
     }
     main.append(h('p', { class: 'hint' }, 'サイト全体で共通の値です。変えると、その値を使っている所がすべて変わります。'));
     main.append(inspectTool());
-    let group = null;
+    // まとまりごとに開け閉めできる。フォントだけのまとまりは最初はたたむ（開け閉めの状態は覚えておく）
+    let openState = {};
+    try { openState = JSON.parse(localStorage.getItem(LS + 'groups') || '{}'); } catch {}
+    const groups = [];
     for (const t of tokens) {
-      if (t.group !== group) { group = t.group; main.append(h('h4', {}, group || 'トークン')); }
+      const g = groups[groups.length - 1];
+      if (!g || g.name !== t.group) groups.push({ name: t.group, items: [t] }); else g.items.push(t);
+    }
+    for (const g of groups) {
+      const key = g.name || 'トークン';
+      const allFont = g.items.every(t => tokenType(savedTokens[t.name] ?? t.value) === 'font');
+      const isOpen = openState[key] ?? !allFont;
+      const preview = allFont ? g.items.map(t => String(tokenValues[t.name] || '').split(',')[0].replace(/["']/g, '').trim()).join(' / ') : '';
+      const det = h('details', { class: 'grp', open: isOpen },
+        h('summary', {}, h('span', { class: 'gname' }, key), preview ? h('span', { class: 'gprev', title: preview }, preview) : null));
+      det.addEventListener('toggle', () => { openState[key] = det.open; localStorage.setItem(LS + 'groups', JSON.stringify(openState)); });
+      main.append(det);
+      for (const t of g.items) det.append(tokenRow(t));
+    }
+  }
+  function tokenRow(t) {
+    {
       const type = tokenType(savedTokens[t.name] ?? t.value);
       const row = h('div', { class: 'ctl' });
       const set = v => {
@@ -509,7 +537,7 @@
       const reset = h('button', { class: 'reset', title: '保存済みの値に戻す', onclick: () => { set(savedTokens[t.name]); input.setValue(savedTokens[t.name]); } }, '↺');
       row.append(h('div', { class: 'lab' }, t.label || t.name, t.label ? h('small', {}, t.name) : null), h('div', { class: 'in' }, input), reset);
       row.classList.toggle('changed', cur !== savedTokens[t.name]);
-      main.append(row);
+      return row;
     }
   }
 
