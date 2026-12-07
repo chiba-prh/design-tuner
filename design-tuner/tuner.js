@@ -1347,6 +1347,7 @@
     const r = el.getBoundingClientRect();
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   }
+  // 選択中の枠は、選択モードの間だけ出す（切ったら消える。選んだ要素は覚えたまま）
   function drawGroupBoxes() {
     const wrap = $('.gboxes');
     wrap.innerHTML = '';
@@ -1367,7 +1368,7 @@
   }
   function updateBoxes() {
     drawGroupBoxes();
-    if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || !selecting) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
@@ -1382,6 +1383,7 @@
   }
   function setSelecting(on) {
     selecting = on;
+    requestAnimationFrame(updateBoxes);
     if (!on) hoverBox.style.display = 'none';
     document.documentElement.style.cursor = on ? 'crosshair' : '';
   }
