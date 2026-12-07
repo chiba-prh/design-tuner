@@ -278,7 +278,9 @@
     .inspect .ico{display:inline-flex;color:#57606a}
     .inspect.on{background:#e8f0fe;border-color:#1f6feb;color:#1f6feb;font-weight:700}
     .inspect.on .ico{color:#1f6feb}
-    .toolhint{color:#8c959f;font-size:10px}
+    .toolhint{color:#8c959f;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .nav2{display:flex;gap:6px;margin-bottom:6px}.nav2 .btn{flex:1;white-space:nowrap}
+    .ename{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .pick.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .opts{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
     textarea{width:100%;min-height:64px;resize:vertical}
@@ -704,13 +706,14 @@
     const sel = currentSelector();
     const clsSel = classSelector(selected);
     const n = clsSel ? count(clsSel) : 0;
+    // 親・子のボタンは、長さが変わる説明（要素名・セレクタ）より上に置き、位置が動かないようにする（続けて押せるように）
     main.append(h('div', { class: 'info' },
-      h('div', {}, h('b', {}, selected.tagName.toLowerCase()), ' ', (selected.textContent || '').trim().slice(0, 24)),
-      h('code', {}, sel),
-      h('div', { style: 'margin-top:4px' },
-        h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'), ' ',
+      h('div', { class: 'nav2' },
+        h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'),
         h('button', { class: 'btn', disabled: !childOf(selected), title: childOf(selected) ? simple(childOf(selected)) : '中に要素がありません',
-          onclick: () => selectChild() }, '↓ 子要素を選ぶ'))));
+          onclick: () => selectChild() }, '↓ 子要素を選ぶ')),
+      h('div', { class: 'ename' }, h('b', {}, selected.tagName.toLowerCase()), ' ', (selected.textContent || '').trim().slice(0, 24)),
+      h('code', {}, sel)));
 
     const opts = h('div', { class: 'opts' });
     const segScope = h('div', { class: 'seg' },
