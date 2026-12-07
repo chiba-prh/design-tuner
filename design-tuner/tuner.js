@@ -133,7 +133,7 @@
   function bp() { return +config.breakpoint || 768; }
   function rulesCss() {
     const block = (sel, d) => {
-      const props = Object.entries(d).filter(([, v]) => v !== '' && v != null);
+      const props = Object.entries(d).filter(([k, v]) => !k.startsWith('__') && v !== '' && v != null);
       return props.length ? `${sel}{${props.map(([p, v]) => `${p}:${v} !important`).join(';')}}` : '';
     };
     let css = Object.entries(rules.all).map(([s, d]) => block(s, d)).join('\n');
@@ -240,6 +240,8 @@
     .ctl input[type=color]{width:28px;height:24px;padding:1px;flex:none}
     .ctl input[type=range]{width:100%;margin:2px 0 0}
     .ctl input[type=range]:focus{outline:2px solid #1f6feb55;border-radius:4px}
+    .ctl .in.move{gap:4px}.ctl .in.move span{color:#57606a;font-size:11px}.ctl .in.move input{width:56px;flex:1}
+    h4.quick{color:#1f6feb}
     .capmax{font-size:10px;color:#8c959f;text-align:right;line-height:1;margin-top:-1px}
     .ctl .stack{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
     .ctl select.tok{max-width:84px;flex:none;color:#57606a}
@@ -457,6 +459,54 @@
     { sec: '背景・形', prop: 'max-width', label: '最大幅', type: 'length', opt: { max: 1600 } },
   ];
   const SIDES = ['top', 'right', 'bottom', 'left'];
+  const QUICK = ['font-size', 'width', 'line-height'];
+
+  // ---------- 位置をずらす（position: relative でずらすのと同じ見た目。CSS の translate を使う） ----------
+  let moving = false;
+  let moveRefs = null;
+  const parseTranslate = v => {
+    const [a, b] = String(v || '').trim().split(/\s+/);
+    const x = parseNum(a || '0'), y = parseNum(b || '0');
+    return { x: x ? x.n : 0, y: y ? y.n : 0 };
+  };
+  function setTranslate(x, y, sel) {
+    setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
+    if (moveRefs) {
+      moveRefs.xi.value = round(x) + 'px'; moveRefs.yi.value = round(y) + 'px';
+      moveRefs.row.classList.toggle('changed', !!(x || y));
+    }
+  }
+  function moveBy(dx, dy) {
+    const sel = currentSelector();
+    if (!sel) return;
+    const { x, y } = parseTranslate(ruleFor(media, sel).translate);
+    setTranslate(x + dx, y + dy, sel);
+  }
+  function moveControl(sel) {
+    const { x, y } = parseTranslate(ruleFor(media, sel).translate);
+    const xi = h('input', { type: 'text', value: x + 'px', title: '横（右がプラス）' });
+    const yi = h('input', { type: 'text', value: y + 'px', title: '縦（下がプラス）' });
+    const commit = () => { const a = parseNum(xi.value) || { n: 0 }, b = parseNum(yi.value) || { n: 0 }; setTranslate(a.n, b.n, sel); };
+    for (const i of [xi, yi]) {
+      i.addEventListener('change', commit);
+      i.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        const n = parseNum(i.value); if (!n) return;
+        e.preventDefault();
+        i.value = round(n.n + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)) + 'px';
+        commit();
+      });
+    }
+    const row = h('div', { class: 'ctl' + (x || y ? ' changed' : '') },
+      h('div', { class: 'lab' }, '位置をずらす', h('small', {}, 'translate')),
+      h('div', { class: 'in move' }, h('span', {}, '横'), xi, h('span', {}, '縦'), yi),
+      h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
+    moveRefs = { xi, yi, row };
+    const btn = h('button', { class: 'btn pick' + (moving ? ' on' : ''), style: 'margin:4px 0 2px',
+      onclick: () => { moving = !moving; if (moving) setSelecting(false); renderAll(); } },
+      moving ? 'キーで動かす ON（Escで終了）' : 'キーで動かす（←→↑↓ 1px／Shift 10px）');
+    return h('div', {}, row, btn);
+  }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
     const own = ruleFor(media, sel)[prop];
@@ -475,6 +525,73 @@
     if (value === '' || value == null) delete r[prop]; else r[prop] = value;
     if (!Object.keys(r).length) delete bucket[sel];
     applyLive();
+    if (WIDTH_PROPS.includes(prop)) widenFor(sel);
+  }
+
+  // ---------- 幅を広げたとき、効かない原因（自分の最大幅・狭い親）も自動で広げる ----------
+  // 自動で付けた指定は rules[...][selector].__auto = [{ src, props, note }] に記録し、tuner.css にはコメントで残す（AI が意図を読んで統合するため）
+  const WIDTH_PROPS = ['width', 'max-width', 'min-width'];
+  function clearAuto(src) {
+    const bucket = rules[media];
+    for (const [s, r] of Object.entries(bucket)) {
+      const list = r.__auto || [];
+      const mine = list.filter(a => a.src === src);
+      if (!mine.length) continue;
+      for (const a of mine) for (const p of a.props) delete r[p];
+      const rest = list.filter(a => a.src !== src);
+      if (rest.length) r.__auto = rest; else delete r.__auto;
+      if (!Object.keys(r).length) delete bucket[s];
+    }
+  }
+  function widenFor(sel) {
+    clearAuto(sel);
+    applyLive();
+    const el = selected;
+    const own = ruleFor(media, sel);
+    // 指定した幅（width があれば width、無ければ min-width / max-width）
+    const want = [own.width, own['min-width'], own['max-width']].map(v => parseNum(v || '')).find(p => p && p.u === 'px');
+    if (!el || !want) { renderAutoBox(sel); return; }
+    const W = want.n;
+    const label = simple(el);
+    const px = (cs, k) => parseFloat(cs[k]) || 0;
+    const add = (s, props, note) => {
+      const r = rules[media][s] = rules[media][s] || {};
+      const keys = Object.keys(props).filter(k => r[k] == null);   // デザイナーさんが自分で入れた値は上書きしない
+      if (!keys.length) return;
+      for (const k of keys) r[k] = props[k];
+      (r.__auto = r.__auto || []).push({ src: sel, props: keys, note });
+      applyLive();
+    };
+    // 1) 自分の最大幅が狭い
+    const mw = getComputedStyle(el).maxWidth;
+    if (mw !== 'none' && parseFloat(mw) < W) add(sel, { 'max-width': 'none' }, `${label} の幅を ${W}px にするため、最大幅を外す`);
+    // 2) 親が狭い → 足りる所まで順に広げる
+    const sideMargins = e => { const cs = getComputedStyle(e); const l = px(cs, 'marginLeft'), r = px(cs, 'marginRight'); return l === r ? 0 : l + r; };   // 左右同じ＝中央寄せの auto とみなす
+    let need = W + sideMargins(el);
+    const limit = document.documentElement.clientWidth;
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const pad = px(cs, 'paddingLeft') + px(cs, 'paddingRight') + px(cs, 'borderLeftWidth') + px(cs, 'borderRightWidth');
+      if (a.getBoundingClientRect().width - pad + 0.5 >= need) break;
+      if (need + pad > limit) { autoWarn = `画面幅（${limit}px）より広くなるため、これ以上は親を広げていません。`; break; }
+      const props = { 'min-width': Math.ceil(cs.boxSizing === 'border-box' ? need + pad : need) + 'px' };
+      if (cs.maxWidth !== 'none') props['max-width'] = 'none';
+      add(uniqueSelector(a), props, `${label} の幅を ${W}px にするため、親の幅を広げる`);
+      need = a.getBoundingClientRect().width + sideMargins(a);
+    }
+    renderAutoBox(sel);
+  }
+  let autoWarn = '';
+  function renderAutoBox(sel) {
+    const box = $('.autobox');
+    if (!box) return;
+    box.innerHTML = '';
+    const items = [];
+    for (const [s, r] of Object.entries(rules[media])) for (const a of r.__auto || []) if (a.src === sel) items.push([s, a.props.map(p => `${p}: ${r[p]}`).join(' / ')]);
+    if (items.length) box.append(h('div', { class: 'info' }, h('b', {}, '幅を広げるため、自動で付けた指定'),
+      ...items.map(([s, t]) => h('div', {}, h('code', {}, s), ' … ', t)),
+      h('div', { class: 'hint' }, 'AI が本体CSSに統合するとき、この意図に合う形に整えます。')));
+    if (autoWarn) { box.append(h('div', { class: 'warn' }, autoWarn)); autoWarn = ''; }
   }
 
   function renderElement() {
@@ -515,15 +632,17 @@
     if (media === 'pc' && vw < bp()) main.append(h('div', { class: 'warn' }, `「PCだけ」の調整は画面幅 ${bp()}px 以上で見えます。`));
 
     const cs = getComputedStyle(selected);
-    let sec = null;
-    for (const p of PROPS) {
-      if (p.when && !p.when(cs)) continue;
-      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
-      if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
+    // 同じ項目が「よく使う」と下のまとまりの両方にあるので、片方を変えたらもう片方も揃える
+    const twins = {};
+    const propRow = p => {
       const { v, set } = getVal(p.prop, sel);
       const row = h('div', { class: 'ctl' + (set ? ' changed' : '') });
-      const change = val => { setProp(p.prop, val, sel); row.classList.toggle('changed', val !== ''); };
       let input;
+      const change = val => {
+        setProp(p.prop, val, sel);
+        row.classList.toggle('changed', val !== '');
+        for (const t of twins[p.prop] || []) if (t.input !== input) { t.input.setValue(val); t.row.classList.toggle('changed', val !== ''); }
+      };
       if (p.type === 'color') input = colorInput(v, change);
       else if (p.type === 'font') input = fontInput(v, change);
       else if (p.type === 'select') {
@@ -535,12 +654,28 @@
       const tokSel = p.tok ? tokenSelect(p.tok, val => { input.setValue(val); change(val); }) : null;
       const reset = h('button', { class: 'reset', title: 'この調整を消す', onclick: () => { setProp(p.prop, '', sel); renderAll(); } }, '↺');
       row.append(h('div', { class: 'lab', title: p.hint || '' }, p.label, h('small', {}, p.prop)), h('div', { class: 'in' }, input, tokSel), reset);
-      main.append(row);
+      (twins[p.prop] = twins[p.prop] || []).push({ input, row });
+      return row;
+    };
+
+    // よく使うもの（下のまとまりにも同じ項目があります）
+    main.append(h('h4', { class: 'quick' }, 'よく使う'));
+    for (const name of QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
+    main.append(moveControl(sel));
+
+    let sec = null;
+    for (const p of PROPS) {
+      if (p.when && !p.when(cs)) continue;
+      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
+      if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
+      main.append(propRow(p));
     }
+    main.append(h('div', { class: 'autobox' }));
+    renderAutoBox(sel);
     const r = ruleFor(media, sel);
     if (Object.keys(r).length) {
       main.append(h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => {
-        pushHistory(); delete rules[media][sel]; lastPush = 0; applyLive(); renderAll();
+        pushHistory(); clearAuto(sel); delete rules[media][sel]; lastPush = 0; applyLive(); renderAll();
       } }, `この要素の調整をすべて消す（${media === 'all' ? '共通' : media.toUpperCase()}）`)));
     }
 
@@ -655,6 +790,18 @@
     renderAll(); updateBoxes();
   }, true);
   document.addEventListener('keydown', e => {
+    if (moving && selected && !collapsed) {
+      const a = shadow.activeElement;
+      const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (d && !inField) {
+        e.preventDefault(); e.stopPropagation();
+        const k = e.shiftKey ? 10 : 1;
+        moveBy(d[0] * k, d[1] * k);
+        return;
+      }
+      if (e.key === 'Escape') { moving = false; renderAll(); return; }
+    }
     if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
@@ -679,8 +826,10 @@
       const a = before[m] || {}, b = rules[m] || {};
       for (const sel of new Set([...Object.keys(a), ...Object.keys(b)])) {
         for (const prop of new Set([...Object.keys(a[sel] || {}), ...Object.keys(b[sel] || {})])) {
+          if (prop.startsWith('__')) continue;
           const x = (a[sel] || {})[prop], y = (b[sel] || {})[prop];
-          if (x !== y) out.push({ type: 'rule', media: m, target: sel, prop, from: x ?? null, to: y ?? null });
+          const auto = ((b[sel] || {}).__auto || []).find(v => v.props.includes(prop));
+          if (x !== y) out.push({ type: 'rule', media: m, target: sel, prop, from: x ?? null, to: y ?? null, ...(auto ? { auto: auto.note } : {}) });
         }
       }
     }

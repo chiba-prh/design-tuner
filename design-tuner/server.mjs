@@ -160,6 +160,10 @@ function updateTokens(css, updates) {
 // tuner.css（このツールが書き出す形式）を読む → { all:{selector:{prop:value}}, sp:{}, pc:{} }
 function parseDecls(body) {
   const out = {};
+  // パネルが自動で付けた指定のメモ（/* dt-auto: {"src":…,"props":[…],"note":…} */）
+  for (const m of body.matchAll(/\/\*\s*dt-auto:\s*([\s\S]*?)\*\//g)) {
+    try { (out.__auto = out.__auto || []).push(JSON.parse(m[1])); } catch {}
+  }
   body.replace(/\/\*[\s\S]*?\*\//g, '').split(';').forEach(d => {
     const i = d.indexOf(':');
     if (i < 0) return;
@@ -206,9 +210,10 @@ function usedGoogleFonts(texts, fonts, skip = new Set()) {
 }
 function rulesToCss(rules, bp) {
   const block = (sel, decls, indent) => {
-    const props = Object.entries(decls).filter(([, v]) => v !== '' && v != null);
+    const props = Object.entries(decls).filter(([p, v]) => !p.startsWith('__') && v !== '' && v != null);
     if (!props.length) return '';
-    return `${indent}${sel} {\n${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
+    const notes = (decls.__auto || []).map(a => `${indent}  /* dt-auto: ${JSON.stringify(a).replace(/\*\//g, '* /')} */\n`).join('');
+    return `${indent}${sel} {\n${notes}${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
   };
   let out = '';
   for (const [sel, d] of Object.entries(rules.all || {})) out += block(sel, d, '') ;
@@ -227,7 +232,8 @@ function buildOverridesFile(rules, bp, fonts, tokenTexts, skip) {
     imports,
     '/* design-tuner: このファイルは調整パネルが自動で書き換えます。',
     '   デザイナーさんがブラウザで調整した値です。AI は勝手に消したり戻したりしないでください。',
-    '   本体CSSへ統合するときは design-tuner/AI.md の「統合」の手順に従ってください。 */',
+    '   本体CSSへ統合するときは design-tuner/AI.md の「統合」の手順に従ってください。',
+    '   「dt-auto」のコメントは、デザイナーさんの操作を見た目に反映するためにパネルが自動で付けた指定です（note が意図）。 */',
     '',
     body,
   ].filter((l, i) => i > 0 || l).join('\n');
