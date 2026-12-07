@@ -629,6 +629,7 @@
     rangeMode = on;
     if (on) { setSelecting(false); setGroupAdding(false); if (pickingForChat) setPickingForChat(false); }
     document.documentElement.style.cursor = on ? 'crosshair' : '';
+    document.documentElement.style.userSelect = on ? 'none' : '';   // ドラッグで文字が選ばれないように
     $('.rangebox').style.display = 'none';
     renderAll();
   }
@@ -1654,6 +1655,8 @@
   }
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
+  // 範囲選択・要素の移動・選択モード中は、画像や文字をブラウザが「つかんで運ぶ」動きを止める
+  document.addEventListener('dragstart', e => { if (rangeMode || elDrag || selecting || canDrag(e)) e.preventDefault(); }, true);
   document.addEventListener('mousedown', e => {
     if (!rangeMode || e.button !== 0 || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
@@ -1674,7 +1677,8 @@
     suppressClick = true;
     if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 6) return;   // ほぼ動いていなければ何もしない
     const els = pickInRect(st.x, st.y, e.clientX, e.clientY);
-    rangeMode = false; document.documentElement.style.cursor = '';
+    rangeMode = false; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = '';
+    try { window.getSelection().removeAllRanges(); } catch {}
     selectMany(els);
   }, true);
   const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));

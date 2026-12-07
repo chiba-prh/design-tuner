@@ -114,6 +114,12 @@ if (cmd === 'watch') {
   r.status = 'doing'; r.updatedAt = now;
   save(list);
   console.log(`修正中にしました: ${id}`);
+} else if (cmd === 'close') {
+  // 返事を書かずに完了にする（使い方の案内などだけの返事は送らない）
+  const r = find(list, id);
+  r.status = 'done'; r.updatedAt = now;
+  save(list);
+  console.log(`返事なしで完了にしました: ${id}`);
 } else if (cmd === 'reply') {
   const r = find(list, id);
   const flags = rest.filter(x => x.startsWith('--'));
