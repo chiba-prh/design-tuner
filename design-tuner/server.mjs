@@ -1,0 +1,360 @@
+#!/usr/bin/env node
+// design-tuner ローカルサーバー（依存パッケージなし・Node.js 18+）
+//   node design-tuner/server.mjs            … 作業フォルダを配信し、HTMLに調整パネルを差し込む
+//   node design-tuner/server.mjs --api-only … Vite/Next など別のdevサーバーを使う場合（保存APIとパネルJSだけ配信）
+// オプション: --root <dir> 作業フォルダ（既定: design-tuner の親） / --port <n>（既定 5178） / --no-open
+import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { exec } from 'node:child_process';
+
+const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
+const args = parseArgs(process.argv.slice(2));
+const ROOT = path.resolve(args.root || path.join(TOOL_DIR, '..'));
+const DATA_DIR = path.join(TOOL_DIR, 'data');
+const API_ONLY = !!args['api-only'];
+const HOST = '127.0.0.1';
+let port = Number(args.port || 5178);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
+  '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.pdf': 'application/pdf',
+};
+
+function parseArgs(list) {
+  const out = {};
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (!a.startsWith('--')) continue;
+    const key = a.slice(2);
+    if (list[i + 1] && !list[i + 1].startsWith('--')) out[key] = list[++i];
+    else out[key] = true;
+  }
+  return out;
+}
+
+// ---------- 設定 ----------
+async function loadConfig() {
+  const defaults = {
+    tokens: fs.existsSync(path.join(ROOT, 'css')) ? 'css/tokens.css' : 'tokens.css',
+    overrides: fs.existsSync(path.join(ROOT, 'css')) ? 'css/tuner.css' : 'tuner.css',
+    breakpoint: 768,
+    entry: 'index.html',
+  };
+  try {
+    const raw = JSON.parse(await fsp.readFile(path.join(DATA_DIR, 'config.json'), 'utf8'));
+    return { ...defaults, ...raw };
+  } catch { return defaults; }
+}
+async function loadFonts() {
+  try { return JSON.parse(await fsp.readFile(path.join(TOOL_DIR, 'fonts.json'), 'utf8')); } catch { return []; }
+}
+async function readText(p) { try { return await fsp.readFile(p, 'utf8'); } catch { return null; } }
+async function readJson(p, fallback) { try { return JSON.parse(await fsp.readFile(p, 'utf8')); } catch { return fallback; } }
+// 書き換える前のファイルを data/backup/ に残す（直近 30 個）
+async function backup(file) {
+  const text = await readText(file);
+  if (text == null) return;
+  const dir = path.join(DATA_DIR, 'backup');
+  await fsp.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await fsp.writeFile(path.join(dir, `${stamp}_${path.basename(file)}`), text, 'utf8');
+  const files = (await fsp.readdir(dir)).sort();
+  for (const f of files.slice(0, Math.max(0, files.length - 30))) await fsp.unlink(path.join(dir, f)).catch(() => {});
+}
+async function writeJson(p, data) {
+  await fsp.mkdir(path.dirname(p), { recursive: true });
+  await fsp.writeFile(p, JSON.stringify(data, null, 2) + '\n', 'utf8');
+}
+
+// ---------- CSS の簡易パーサ ----------
+// コメント・文字列を飛ばしながら、トップレベルの「前置き { 中身 }」を順に取り出す
+function skipCommentOrString(css, i) {
+  if (css.startsWith('/*', i)) { const e = css.indexOf('*/', i + 2); return e < 0 ? css.length : e + 2; }
+  const c = css[i];
+  if (c === '"' || c === "'") {
+    let j = i + 1;
+    while (j < css.length && css[j] !== c) { if (css[j] === '\\') j++; j++; }
+    return j + 1;
+  }
+  return -1;
+}
+function matchBrace(css, open) {
+  let depth = 0;
+  for (let i = open; i < css.length;) {
+    const s = skipCommentOrString(css, i);
+    if (s >= 0) { i = s; continue; }
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}') { depth--; if (depth === 0) return i; }
+    i++;
+  }
+  return css.length;
+}
+function topLevelBlocks(css) {
+  const blocks = [];
+  let segStart = 0;
+  for (let i = 0; i < css.length;) {
+    const s = skipCommentOrString(css, i);
+    if (s >= 0) { i = s; continue; }
+    const c = css[i];
+    if (c === '{') {
+      const close = matchBrace(css, i);
+      const prelude = css.slice(segStart, i).replace(/\/\*[\s\S]*?\*\//g, '').trim();
+      blocks.push({ prelude, open: i, close, body: css.slice(i + 1, close) });
+      i = close + 1; segStart = i; continue;
+    }
+    if (c === ';') segStart = i + 1;
+    i++;
+  }
+  return blocks;
+}
+
+// tokens.css: 最初のトップレベル :root { } の中の --変数 を読む
+// 「--x: 値; /* ラベル */」の同じ行のコメント → ラベル、単独行のコメント → グループ見出し
+function parseTokens(css) {
+  const root = topLevelBlocks(css).find(b => b.prelude === ':root');
+  if (!root) return [];
+  const re = /\/\*([\s\S]*?)\*\/|(--[\w-]+)\s*:\s*([^;]+?)\s*;/g;
+  const tokens = [];
+  let group = '', lastDeclEnd = -1, m;
+  while ((m = re.exec(root.body))) {
+    if (m[1] !== undefined) {
+      const text = m[1].replace(/[=\-–—*#]+/g, ' ').trim();
+      const between = lastDeclEnd >= 0 ? root.body.slice(lastDeclEnd, m.index) : '\n';
+      if (!between.includes('\n') && tokens.length) tokens[tokens.length - 1].label = text;
+      else if (text) group = text;
+    } else {
+      tokens.push({ name: m[2], value: m[3].trim(), label: '', group });
+      lastDeclEnd = re.lastIndex;
+    }
+  }
+  return tokens;
+}
+function updateTokens(css, updates) {
+  const names = Object.keys(updates);
+  if (!names.length) return css;
+  if (css == null) css = '';
+  const root = topLevelBlocks(css).find(b => b.prelude === ':root');
+  if (!root) {
+    const decls = names.map(n => `  ${n}: ${updates[n]};`).join('\n');
+    return `:root {\n${decls}\n}\n\n` + css;
+  }
+  let body = root.body;
+  const missing = [];
+  for (const n of names) {
+    const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(${esc}\\s*:\\s*)([^;]+?)(\\s*;)`);
+    if (re.test(body)) body = body.replace(re, (_, a, _b, c) => a + updates[n] + c);
+    else missing.push(n);
+  }
+  if (missing.length) body = body.replace(/\s*$/, '') + '\n' + missing.map(n => `  ${n}: ${updates[n]};`).join('\n') + '\n';
+  return css.slice(0, root.open + 1) + body + css.slice(root.close);
+}
+
+// tuner.css（このツールが書き出す形式）を読む → { all:{selector:{prop:value}}, sp:{}, pc:{} }
+function parseDecls(body) {
+  const out = {};
+  body.replace(/\/\*[\s\S]*?\*\//g, '').split(';').forEach(d => {
+    const i = d.indexOf(':');
+    if (i < 0) return;
+    const prop = d.slice(0, i).trim();
+    const value = d.slice(i + 1).replace(/!important/i, '').trim();
+    if (prop && value) out[prop] = value;
+  });
+  return out;
+}
+function parseOverrides(css) {
+  const rules = { all: {}, sp: {}, pc: {} };
+  if (!css) return rules;
+  const clean = css.replace(/@import\s+(url\([^)]*\)|"[^"]*"|'[^']*')[^;]*;/g, '');
+  for (const b of topLevelBlocks(clean)) {
+    if (b.prelude.startsWith('@media')) {
+      const media = /max-width/.test(b.prelude) ? 'sp' : /min-width/.test(b.prelude) ? 'pc' : null;
+      if (!media) continue;
+      for (const r of topLevelBlocks(b.body)) rules[media][r.prelude] = { ...(rules[media][r.prelude] || {}), ...parseDecls(r.body) };
+    } else if (b.prelude && !b.prelude.startsWith('@')) {
+      rules.all[b.prelude] = { ...(rules.all[b.prelude] || {}), ...parseDecls(b.body) };
+    }
+  }
+  return rules;
+}
+function googleImportUrl(f) { return `https://fonts.googleapis.com/css2?family=${f.google}&display=swap`; }
+function usedGoogleFonts(texts, fonts) {
+  const all = texts.join('\n');
+  return fonts.filter(f => f.google && all.includes(f.family));
+}
+function rulesToCss(rules, bp) {
+  const block = (sel, decls, indent) => {
+    const props = Object.entries(decls).filter(([, v]) => v !== '' && v != null);
+    if (!props.length) return '';
+    return `${indent}${sel} {\n${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
+  };
+  let out = '';
+  for (const [sel, d] of Object.entries(rules.all || {})) out += block(sel, d, '') ;
+  const media = [['pc', `@media (min-width: ${bp}px)`], ['sp', `@media (max-width: ${bp - 1}px)`]];
+  for (const [key, q] of media) {
+    const inner = Object.entries(rules[key] || {}).map(([s, d]) => block(s, d, '  ')).join('');
+    if (inner.trim()) out += `\n${q} {\n${inner}}\n`;
+  }
+  return out;
+}
+function buildOverridesFile(rules, bp, fonts, tokenTexts) {
+  const body = rulesToCss(rules, bp);
+  const gf = usedGoogleFonts([body, ...tokenTexts], fonts);
+  const imports = gf.map(f => `@import url("${googleImportUrl(f)}");`).join('\n');
+  return [
+    imports,
+    '/* design-tuner: このファイルは調整パネルが自動で書き換えます。',
+    '   デザイナーさんがブラウザで調整した値です。AI は勝手に消したり戻したりしないでください。',
+    '   本体CSSへ統合するときは design-tuner/AI.md の「統合」の手順に従ってください。 */',
+    '',
+    body,
+  ].filter((l, i) => i > 0 || l).join('\n');
+}
+
+// ---------- HTTP ----------
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, {
+    'Content-Type': type,
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+async function readBody(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+}
+
+async function handleApi(req, res, pathname) {
+  const config = await loadConfig();
+  const fonts = await loadFonts();
+  const tokensPath = path.join(ROOT, config.tokens);
+  const overridesPath = path.join(ROOT, config.overrides);
+
+  if (pathname === '/__tuner/tuner.js') {
+    return send(res, 200, await fsp.readFile(path.join(TOOL_DIR, 'tuner.js')), MIME['.js']);
+  }
+  if (pathname === '/__tuner/state' && req.method === 'GET') {
+    const tokensCss = await readText(tokensPath);
+    const overridesCss = await readText(overridesPath);
+    return send(res, 200, {
+      config, fonts,
+      tokensFound: tokensCss != null, overridesFound: overridesCss != null,
+      tokens: tokensCss ? parseTokens(tokensCss) : [],
+      rules: parseOverrides(overridesCss),
+      requests: await readJson(path.join(DATA_DIR, 'requests.json'), []),
+    });
+  }
+  if (pathname === '/__tuner/save' && req.method === 'POST') {
+    const body = await readBody(req);
+    let tokensCss = await readText(tokensPath);
+    if (body.tokens && Object.keys(body.tokens).length) {
+      await backup(tokensPath);
+      tokensCss = updateTokens(tokensCss, body.tokens);
+      await fsp.mkdir(path.dirname(tokensPath), { recursive: true });
+      await fsp.writeFile(tokensPath, tokensCss, 'utf8');
+    }
+    const rules = body.rules || { all: {}, sp: {}, pc: {} };
+    await fsp.mkdir(path.dirname(overridesPath), { recursive: true });
+    await backup(overridesPath);
+    await fsp.writeFile(overridesPath, buildOverridesFile(rules, config.breakpoint, fonts, [tokensCss || '']), 'utf8');
+    if (Array.isArray(body.changes) && body.changes.length) {
+      const logPath = path.join(DATA_DIR, 'changes.json');
+      const log = await readJson(logPath, []);
+      const at = new Date().toISOString();
+      for (const c of body.changes) log.push({ at, author: body.author || '', page: body.page || '', ...c });
+      await writeJson(logPath, log);
+    }
+    console.log(`[保存] ${body.author || '（名前なし）'}さん: ${body.changes?.length || 0} 件の変更`);
+    return send(res, 200, { ok: true });
+  }
+  if (pathname === '/__tuner/request' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (!body.text || !String(body.text).trim()) return send(res, 400, { error: 'text is empty' });
+    const p = path.join(DATA_DIR, 'requests.json');
+    const list = await readJson(p, []);
+    const item = {
+      id: Date.now().toString(36), at: new Date().toISOString(), status: 'open',
+      author: body.author || '', page: body.page || '', selector: body.selector || '',
+      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '',
+    };
+    list.push(item);
+    await writeJson(p, list);
+    console.log(`[AIへの依頼] ${item.author}さん: ${item.text}`);
+    return send(res, 200, { ok: true, item });
+  }
+  return send(res, 404, { error: 'not found' });
+}
+
+async function serveStatic(req, res, pathname) {
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch { return send(res, 400, 'bad path', 'text/plain'); }
+  let file = path.join(ROOT, rel);
+  if (!file.startsWith(ROOT)) return send(res, 403, 'forbidden', 'text/plain');
+  try {
+    const st = await fsp.stat(file);
+    if (st.isDirectory()) file = path.join(file, 'index.html');
+  } catch {}
+  let buf;
+  try { buf = await fsp.readFile(file); } catch { return send(res, 404, 'Not found: ' + rel, 'text/plain; charset=utf-8'); }
+  const ext = path.extname(file).toLowerCase();
+  if (ext === '.html' || ext === '.htm') {
+    let html = buf.toString('utf8');
+    const tag = '<script src="/__tuner/tuner.js" defer></script>';
+    html = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, tag + '\n</body>') : html + tag;
+    return send(res, 200, html, MIME['.html']);
+  }
+  return send(res, 200, buf, MIME[ext] || 'application/octet-stream');
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const { pathname } = new URL(req.url, 'http://x');
+    if (req.method === 'OPTIONS') return send(res, 204, '');
+    if (pathname.startsWith('/__tuner/')) return await handleApi(req, res, pathname);
+    if (API_ONLY) return send(res, 404, 'api-only mode', 'text/plain');
+    return await serveStatic(req, res, pathname);
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: String(e.message || e) });
+  }
+});
+
+function openBrowser(url) {
+  const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+  exec(cmd);
+}
+
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE' && !args.port) { port++; server.listen(port, HOST); }
+  else { console.error(e); process.exit(1); }
+});
+server.on('listening', async () => {
+  const config = await loadConfig();
+  const url = `http://localhost:${port}/${API_ONLY ? '' : config.entry}`;
+  console.log('');
+  console.log('  design-tuner 起動しました');
+  console.log(`  作業フォルダ : ${ROOT}`);
+  if (API_ONLY) {
+    console.log(`  API専用モード: 開発中のページに次の1行を入れてください`);
+    console.log(`    <script src="http://localhost:${port}/__tuner/tuner.js" defer></script>`);
+  } else {
+    console.log(`  プレビュー   : ${url}`);
+  }
+  console.log(`  トークン     : ${config.tokens}`);
+  console.log(`  個別調整     : ${config.overrides}`);
+  console.log('  終了するには Ctrl+C');
+  console.log('');
+  if (!API_ONLY && !args['no-open']) openBrowser(url);
+});
+server.listen(port, HOST);

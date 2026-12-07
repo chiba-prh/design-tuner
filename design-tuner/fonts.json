@@ -1,0 +1,22 @@
+[
+  { "family": "Noto Sans JP", "google": "Noto+Sans+JP:wght@100..900", "fallback": "sans-serif" },
+  { "family": "Noto Serif JP", "google": "Noto+Serif+JP:wght@200..900", "fallback": "serif" },
+  { "family": "Zen Kaku Gothic New", "google": "Zen+Kaku+Gothic+New:wght@300;400;500;700;900", "fallback": "sans-serif" },
+  { "family": "Zen Maru Gothic", "google": "Zen+Maru+Gothic:wght@300;400;500;700;900", "fallback": "sans-serif" },
+  { "family": "Zen Old Mincho", "google": "Zen+Old+Mincho:wght@400;500;600;700;900", "fallback": "serif" },
+  { "family": "M PLUS 1p", "google": "M+PLUS+1p:wght@100;300;400;500;700;800;900", "fallback": "sans-serif" },
+  { "family": "M PLUS Rounded 1c", "google": "M+PLUS+Rounded+1c:wght@100;300;400;500;700;800;900", "fallback": "sans-serif" },
+  { "family": "BIZ UDPGothic", "google": "BIZ+UDPGothic:wght@400;700", "fallback": "sans-serif" },
+  { "family": "Shippori Mincho", "google": "Shippori+Mincho:wght@400;500;600;700;800", "fallback": "serif" },
+  { "family": "Kosugi Maru", "google": "Kosugi+Maru", "fallback": "sans-serif" },
+  { "family": "Sawarabi Mincho", "google": "Sawarabi+Mincho", "fallback": "serif" },
+  { "family": "Inter", "google": "Inter:wght@100..900", "fallback": "sans-serif" },
+  { "family": "Montserrat", "google": "Montserrat:wght@100..900", "fallback": "sans-serif" },
+  { "family": "Poppins", "google": "Poppins:wght@100;200;300;400;500;600;700;800;900", "fallback": "sans-serif" },
+  { "family": "Playfair Display", "google": "Playfair+Display:wght@400..900", "fallback": "serif" },
+  { "family": "Cormorant Garamond", "google": "Cormorant+Garamond:wght@300..700", "fallback": "serif" },
+  { "family": "游ゴシック体（端末内）", "stack": "\"Yu Gothic\", YuGothic, sans-serif" },
+  { "family": "ヒラギノ角ゴ（端末内）", "stack": "\"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", sans-serif" },
+  { "family": "游明朝体（端末内）", "stack": "\"Yu Mincho\", YuMincho, serif" },
+  { "family": "メイリオ（端末内）", "stack": "Meiryo, sans-serif" }
+]

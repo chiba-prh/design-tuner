@@ -1,0 +1,37 @@
+:root {
+  /* フォント */
+  --font-base: "Noto Sans JP", sans-serif; /* 本文フォント */
+  --font-heading: "Zen Kaku Gothic New", sans-serif; /* 見出しフォント */
+
+  /* 文字サイズ */
+  --fs-hero: 48px; /* メインコピー */
+  --fs-h2: 32px; /* セクション見出し */
+  --fs-h3: 20px; /* 小見出し */
+  --fs-body: 16px; /* 本文 */
+  --fs-small: 13px; /* 注釈・小さい文字 */
+
+  /* 行間 */
+  --lh-heading: 1.4; /* 見出しの行間 */
+  --lh-body: 1.9; /* 本文の行間 */
+
+  /* 色 */
+  --color-main: #4a6b3a; /* メインカラー（緑） */
+  --color-accent: #d9822b; /* ボタンの色 */
+  --color-text: #333333; /* 本文の文字色 */
+  --color-bg: #ffffff; /* 背景色 */
+  --color-bg-sub: #f5f1e8; /* 薄い背景色 */
+
+  /* 余白 */
+  --space-section: 120px; /* セクション同士の間 */
+  --space-block: 48px; /* 見出しと中身の間 */
+  --space-card: 32px; /* カード同士の間 */
+  --radius: 12px; /* 角丸 */
+}
+
+@media (max-width: 767px) {
+  :root {
+    --fs-hero: 30px;
+    --fs-h2: 24px;
+    --space-section: 72px;
+  }
+}

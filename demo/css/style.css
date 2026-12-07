@@ -1,0 +1,34 @@
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font-base); font-size: var(--fs-body); line-height: var(--lh-body); color: var(--color-text); background: var(--color-bg); }
+h1, h2, h3, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+
+.container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+.site-header { position: sticky; top: 0; background: rgba(255,255,255,.92); border-bottom: 1px solid #eee; z-index: 10; }
+.site-header .container { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+.logo { font-family: var(--font-heading); font-weight: 700; letter-spacing: .12em; color: var(--color-main); }
+
+.btn { display: inline-block; background: var(--color-accent); color: #fff; font-weight: 700; padding: 16px 40px; border-radius: 999px; }
+.btn-small { padding: 8px 20px; font-size: var(--fs-small); }
+
+.hero { background: var(--color-bg-sub); padding: var(--space-section) 0; text-align: center; }
+.hero-lead { color: var(--color-main); font-weight: 700; margin-bottom: 16px; }
+.hero-title { font-family: var(--font-heading); font-size: var(--fs-hero); line-height: var(--lh-heading); margin-bottom: var(--space-block); }
+
+.features { padding: var(--space-section) 0; }
+.section-title { font-family: var(--font-heading); font-size: var(--fs-h2); line-height: var(--lh-heading); text-align: center; margin-bottom: var(--space-block); }
+.feature-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-card); }
+.feature-card { background: var(--color-bg-sub); border-radius: var(--radius); padding: 32px; }
+.feature-title { font-family: var(--font-heading); font-size: var(--fs-h3); color: var(--color-main); margin-bottom: 12px; }
+.feature-text { font-size: var(--fs-body); }
+
+.cta { background: var(--color-main); color: #fff; padding: var(--space-section) 0; text-align: center; }
+.cta .section-title { margin-bottom: 16px; }
+.cta-text { margin-bottom: 32px; }
+
+.site-footer { padding: 24px 0; text-align: center; font-size: var(--fs-small); color: #888; }
+
+@media (max-width: 767px) {
+  .feature-list { grid-template-columns: 1fr; }
+}
