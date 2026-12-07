@@ -91,7 +91,8 @@
    - `breakpoint` はサイトの SP/PC の切り替え幅（既存 CSS の `@media` に合わせる）。この値以上が PC、未満が SP。
    - `entry` は起動時に開くページ。
 6. **作業フォルダのルールに追記する**：作業フォルダ直下の `CLAUDE.md` と `AGENTS.md`（無ければ作る）の末尾に、次のブロックを **そのまま** 追記する（既にあれば置き換える）。
-7. 起動して（[2. 起動](#2-起動)）、パネルにトークンが並ぶこと・要素を選んで値を変えると見た目が変わることを確認し、人に「起動できました」と URL を伝える。
+7. **公開対象から外す**：`design-tuner/` は制作用の道具なので本番サーバーに上げない。FTP 自動デプロイ（GitHub Actions など）や公開用のコピー手順があれば、除外設定に `design-tuner/**` を足す（例：SamKirkland/FTP-Deploy-Action なら `exclude:` に `**/design-tuner/**`）。`css/tokens.css` と `css/tuner.css` は本番にも必要なので除外しない。あわせて `.gitignore` に `design-tuner/data/backup/` を足す。
+8. 起動して（[2. 起動](#2-起動)）、パネルにトークンが並ぶこと・要素を選んで値を変えると見た目が変わることを確認し、人に「起動できました」と URL を伝える。
 
 ```markdown
 <!-- design-tuner:start -->
