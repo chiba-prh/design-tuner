@@ -15,6 +15,7 @@
   let savedTokens = {};       // 最後に保存した値
   let tokenValues = {};       // 今の値
   let rules = { all: {}, sp: {}, pc: {} };
+  let handed = { all: {}, sp: {}, pc: {} };   // AI に渡した調整（tuner.css には保存しない。AI が本体CSSに反映するまで画面にだけ出す）
   let savedRules = '{}';
   let requests = [];
   let history = [];
@@ -158,14 +159,14 @@
   let liveStyle, overridesLink;
   const fontLinks = new Set();
   function bp() { return +config.breakpoint || 768; }
-  function rulesCss() {
+  function rulesCss(src = rules) {
     const block = (sel, d) => {
       const props = Object.entries(d).filter(([k, v]) => !k.startsWith('__') && v !== '' && v != null);
       return props.length ? `${sel}{${props.map(([p, v]) => `${p}:${v} !important`).join(';')}}` : '';
     };
-    let css = Object.entries(rules.all).map(([s, d]) => block(s, d)).join('\n');
-    const pc = Object.entries(rules.pc).map(([s, d]) => block(s, d)).join('\n');
-    const sp = Object.entries(rules.sp).map(([s, d]) => block(s, d)).join('\n');
+    let css = Object.entries(src.all).map(([s, d]) => block(s, d)).join('\n');
+    const pc = Object.entries(src.pc).map(([s, d]) => block(s, d)).join('\n');
+    const sp = Object.entries(src.sp).map(([s, d]) => block(s, d)).join('\n');
     if (pc) css += `\n@media (min-width:${bp()}px){${pc}}`;
     if (sp) css += `\n@media (max-width:${bp() - 1}px){${sp}}`;
     return css;
@@ -175,7 +176,7 @@
     if (!liveStyle.isConnected) document.body.append(liveStyle);
     const changed = Object.entries(tokenValues).filter(([n, v]) => pageTokens[n] !== v);
     const tokenCss = changed.length ? `:root{${changed.map(([n, v]) => `${n}:${v}`).join(';')}}\n` : '';
-    liveStyle.textContent = tokenCss + rulesCss();
+    liveStyle.textContent = tokenCss + rulesCss(handed) + '\n' + rulesCss();
     // 使っている Google Fonts を読み込む
     const text = liveStyle.textContent;
     for (const f of fonts) {
@@ -378,6 +379,16 @@
     .bub.ai{align-self:flex-start;background:#f3f0ff;border:1px solid #e5dbff}
     .bub .who{font-size:10px;color:#57606a;margin-bottom:2px}
     .typing{align-self:flex-start;color:#0969da;font-size:11px}
+    .badge.st-ack{background:#f3f0ff;color:#8250df}
+    .badge.st-doing,.badge.st-ack{animation:dtpulse 1.4s ease-in-out infinite}
+    @keyframes dtpulse{0%,100%{opacity:1}50%{opacity:.45}}
+    .req.busy{border-color:#c8b6ff;background:#fbf9ff}
+    .working{display:flex;align-items:center;gap:6px;color:#8250df;font-size:11px;font-weight:700;margin-top:3px}
+    .spin{width:10px;height:10px;border:2px solid #d8ccff;border-top-color:#8250df;border-radius:50%;animation:dtspin .8s linear infinite;display:inline-block}
+    @keyframes dtspin{to{transform:rotate(360deg)}}
+    .dots::after{content:'';animation:dtdots 1.2s steps(4,end) infinite}
+    @keyframes dtdots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+    .aistate.busy{animation:dtpulse 1.4s ease-in-out infinite}
     .box{position:fixed;pointer-events:none;display:none}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
     .sel{outline:2px solid #1f6feb}
@@ -725,7 +736,7 @@
     return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
       '選んだ要素は、そのままドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
   }
-  const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
+  const ruleFor = (m, sel) => ({ ...((handed[m] && handed[m][sel]) || {}), ...((rules[m] && rules[m][sel]) || {}) });
   function getVal(prop, sel) {
     const own = ruleFor(media, sel)[prop];
     if (own != null) return { v: own, set: true };
@@ -1171,7 +1182,12 @@
 
   // ---------- 依頼タブ ----------
   // 依頼の状態：未対応 → 修正中（AI が作業中）→ 完了。AI から質問があるときは「確認待ち」
-  const STATUS = { open: '未対応', doing: '修正中', question: '確認待ち', done: '完了' };
+  const STATUS = { open: '未対応', ack: '受付済み', doing: '修正中', question: '確認待ち', done: '完了' };
+  // 見張りの AI が受け取った（ackAt が最後のデザイナーさんの発言より新しい）未対応の依頼は「受付済み」として見せる
+  const lastDesignerAt = r => ((r.messages || []).filter(m => m.from === 'designer').slice(-1)[0] || {}).at || r.at;
+  const viewStatus = r => (r.status === 'open' && r.ackAt && r.ackAt >= lastDesignerAt(r)) ? 'ack' : (r.status || 'open');
+  const workingLine = st => st === 'doing' ? h('div', { class: 'working' }, h('i', { class: 'spin' }), 'AI が作業しています', h('span', { class: 'dots' }))
+    : st === 'ack' ? h('div', { class: 'working' }, h('i', { class: 'spin' }), 'AI が確認しています', h('span', { class: 'dots' })) : null;
   let openReq = null;          // 開いているスレッドの id
   const drafts = {};           // 書きかけの文章
   let seen = {};
@@ -1216,10 +1232,23 @@
     return parts.length ? `
 （パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${window.innerWidth}px で確認）` : '';
   }
+  // 未保存の調整を AI に渡す：保存はせず、画面には出し続ける（AI が確定させたら再読み込みで入れ替わる）
+  function handOff(sel) {
+    const before = JSON.parse(savedRules);
+    for (const m of ['all', 'pc', 'sp']) {
+      const now = (rules[m] || {})[sel];
+      if (!now) continue;
+      const was = (before[m] || {})[sel];
+      handed[m][sel] = { ...(handed[m][sel] || {}), ...now };
+      if (was) rules[m][sel] = JSON.parse(JSON.stringify(was)); else delete rules[m][sel];
+    }
+    applyLive();
+  }
   async function postRequest(t, text, mediaFor = media) {
     if (!text.trim()) return null;
     if (!requireAuthor()) return null;
-    if (!t.kind) text = text + unsavedNote(t.selector);
+    const note = t.kind ? '' : unsavedNote(t.selector);
+    if (note) { text = text + note; handOff(t.selector); }
     try {
       const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text,
@@ -1227,7 +1256,7 @@
       const j = await res.json();
       if (!res.ok) throw new Error(j.error);
       requests.push(j.item);
-      setStatus(aiAuto ? 'AI に送りました。AI が作業を始めます（終わると「完了」になります）。' : 'AI への指示を記録しました。AI が見張っていないため、Claude Code に「編集モード起動して」か「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+      setStatus(aiAuto ? (note ? 'AI に送りました（動かした位置などの調整も一緒に渡しました）。AI が確定させます。' : 'AI に送りました。AI が作業を始めます（終わると「完了」になります）。') : 'AI への指示を記録しました。AI が見張っていないため、Claude Code に「編集モード起動して」か「design-tuner の依頼を処理して」と伝えてください。', 'ok');
       return j.item;
     } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); return null; }
   }
@@ -1266,20 +1295,23 @@
     markSeen(r);
     main.append(h('button', { class: 'btn', onclick: () => { openReq = null; renderAll(); } }, '← 一覧に戻る'));
     main.append(h('div', { class: 'thead' },
-      h('span', { class: 'badge st-' + (r.status || 'open') }, STATUS[r.status] || '未対応'),
+      h('span', { class: 'badge st-' + viewStatus(r) }, STATUS[viewStatus(r)] || '未対応'),
       h('span', { class: 'meta' }, r.group ? `グループ「${r.group}」` : (r.element || '')),
       r.selector ? h('button', { class: 'btn small', onclick: () => showTarget(r) }, 'この要素を見る') : null));
     const box = h('div', { class: 'thread' });
     box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at }));
     for (const m of r.messages || []) box.append(bubble(m));
-    if (r.status === 'doing') box.append(h('div', { class: 'typing' }, 'AI が修正中です…'));
+    const wl = workingLine(viewStatus(r));
+    if (wl) box.append(wl);
     main.append(box);
     const ta = h('textarea', { placeholder: r.status === 'done' ? '続けて頼む（送ると「未対応」に戻ります）' : '続けて書く（Enterで送る／Shift+Enterで改行）' });
     ta.value = drafts[r.id] || '';
     ta.addEventListener('input', () => { drafts[r.id] = ta.value; });
     const send = async () => {
-      const text = ta.value.trim();
+      let text = ta.value.trim();
       if (!text || !requireAuthor()) return;
+      const note = unsavedNote(r.selector);
+      if (note) { text += note; handOff(r.selector); }
       try {
         const res = await fetch(API + '/__tuner/message', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim() }) });
@@ -1310,12 +1342,14 @@
       main.append(h('h4', {}, 'AIへの依頼'));
     }
     if (!requests.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
-    const order = { question: 0, doing: 1, open: 2, done: 3 };
-    const list = [...requests].sort((x, y) => (order[x.status] ?? 2) - (order[y.status] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
+    const order = { question: 0, doing: 1, ack: 1, open: 2, done: 3 };
+    const list = [...requests].sort((x, y) => (order[viewStatus(x)] ?? 2) - (order[viewStatus(y)] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
     for (const q of list) {
       const last = (q.messages || []).slice(-1)[0];
-      main.append(h('div', { class: 'req clickable' + (q.status === 'done' ? ' done' : ''), onclick: () => { openReq = q.id; renderAll(); } },
-        h('div', {}, h('span', { class: 'badge st-' + (q.status || 'open') }, STATUS[q.status] || '未対応'), isUnread(q) ? h('span', { class: 'newdot' }, '新着') : null, q.text),
+      const vs = viewStatus(q);
+      main.append(h('div', { class: 'req clickable' + (q.status === 'done' ? ' done' : '') + (vs === 'doing' || vs === 'ack' ? ' busy' : ''), onclick: () => { openReq = q.id; renderAll(); } },
+        h('div', {}, h('span', { class: 'badge st-' + vs }, STATUS[vs] || '未対応'), isUnread(q) ? h('span', { class: 'newdot' }, '新着') : null, q.text),
+        workingLine(vs),
         last ? h('div', { class: 'meta' }, `${last.from === 'ai' ? 'AI' : (last.name || '') + 'さん'}：${last.text.length > 50 ? last.text.slice(0, 50) + '…' : last.text}`) : null,
         h('div', { class: 'meta' }, `${q.author || ''}さん ・ ${fmt(q.at)} ・ ${q.group ? 'グループ「' + q.group + '」' : (q.element || '')}`)));
     }
@@ -1338,6 +1372,7 @@
       aiAuto = a.mode === 'claude' || (a.mode === 'monitor' && a.watching);
       const st = $('.aistate');
       st.title = '';
+      st.classList.toggle('busy', !!a.working);
       if (a.error) st.textContent = `⚠ ${a.error}`;
       else if (a.working) st.textContent = '● AI 作業中…';
       else if (a.mode === 'monitor') {

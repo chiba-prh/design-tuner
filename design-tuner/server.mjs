@@ -74,6 +74,8 @@ async function backup(file) {
   for (const f of files.slice(0, Math.max(0, files.length - 30))) await fsp.unlink(path.join(dir, f)).catch(() => {});
 }
 // 依頼（requests.json）を読む。古い形（note だけ）はスレッドの形にそろえる
+// 見張りが受け取った（ackAt が最後のデザイナーさんの発言より新しい）未対応の依頼
+const isAcked = r => r.status === 'open' && r.ackAt && r.ackAt >= ((r.messages || []).filter(m => m.from === 'designer').slice(-1)[0]?.at || r.at);
 async function readRequests() {
   const list = await readJson(path.join(DATA_DIR, 'requests.json'), []);
   for (const r of list) {
@@ -425,7 +427,7 @@ async function handleApi(req, res, pathname) {
   }
   if (pathname === '/__tuner/ai' && req.method === 'GET') {
     const reqs = await readRequests();
-    return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing'),
+    return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing' || isAcked(r)),
       running: ai.running, lastEnd: ai.lastEnd, lastCode: ai.lastCode, error: ai.error,
       mtimes: await fileMtimes(tokensPath, overridesPath) });
   }

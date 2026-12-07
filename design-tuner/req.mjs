@@ -60,10 +60,19 @@ function snapshot() {
   for (const r of reqs) {
     const last = r.messages[r.messages.length - 1];
     const needs = r.status === 'open' || (last && last.from === 'designer' && r.status !== 'doing');
-    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `依頼 ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）`);
+    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `依頼 ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).replace(/\s+/g, ' ').slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）`);
   }
   for (const t of texts) if (t.status === 'open') items.set('t:' + t.id, `文章の書き換え ${t.id}「${String(t.newText || '').slice(0, 40)}」`);
   return items;
+}
+// 受け取った合図（ackAt）を付ける。パネルに「AI が確認中…」と出る
+function ack(keys) {
+  const ids = new Set(keys.filter(k => k.startsWith('r:')).map(k => k.split(':')[1]));
+  if (!ids.size) return;
+  const all = load();
+  const at = new Date().toISOString();
+  for (const r of all) if (ids.has(r.id)) r.ackAt = at;
+  save(all);
 }
 function watch() {
   const beat = () => { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(BEAT, JSON.stringify({ at: Date.now(), pid: process.pid })); } catch {} };
@@ -73,6 +82,7 @@ function watch() {
   let seen = new Set();
   const first = snapshot();
   console.log(`design-tuner: 依頼の見張りを始めました（対応待ち ${first.size}件）`);
+  if (first.size) ack([...first.keys()]);
   if (first.size) console.log(`対応待ちがあります: ${[...first.values()].join(' / ')} → node design-tuner/req.mjs list で確認して処理してください`);
   seen = new Set(first.keys());
   let timer = null;
@@ -82,6 +92,7 @@ function watch() {
       const now = snapshot();
       const fresh = [...now.entries()].filter(([k]) => !seen.has(k));
       seen = new Set(now.keys());
+      if (fresh.length) ack(fresh.map(([k]) => k));
       if (fresh.length) console.log(`新しい依頼: ${fresh.map(([, v]) => v).join(' / ')} → node design-tuner/req.mjs list で確認して処理してください`);
     }, 1500);
   };
