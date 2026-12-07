@@ -176,7 +176,7 @@
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
-    <button class="fab" title="調整パネルを開く">調整</button>
+    <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="panel">
       <header>
         <b>Design Tuner</b>
@@ -204,12 +204,12 @@
     return `
     :host{all:initial}
     *{box-sizing:border-box;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif}
-    .panel{position:fixed;top:10px;bottom:10px;width:340px;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;
+    .panel{position:fixed;top:10px;bottom:68px;width:340px;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;
       box-shadow:0 10px 30px rgba(0,0,0,.18);display:flex;flex-direction:column;pointer-events:auto;font-size:12px;overflow:hidden}
     .panel.right{right:10px}.panel.left{left:10px}
     .fab{position:fixed;bottom:16px;right:16px;pointer-events:auto;background:#1f6feb;color:#fff;border:0;border-radius:999px;
       padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;display:none}
-    .collapsed .panel{display:none}.collapsed .fab{display:block}
+    .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa}
     header b{font-size:13px}.width{margin-left:auto;color:#57606a;font-size:11px}
     .icon{border:0;background:transparent;cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px;color:#57606a}
@@ -283,11 +283,12 @@
     $('.fab').style.right = side === 'right' ? '16px' : 'auto';
     $('.fab').style.left = side === 'left' ? '16px' : 'auto';
     panel.style.display = collapsed ? 'none' : 'flex';
-    $('.fab').style.display = collapsed ? 'block' : 'none';
+    $('.fab').style.display = 'block';
+    $('.fab').classList.toggle('open', !collapsed);
   }
   $('.side').onclick = () => { side = side === 'right' ? 'left' : 'right'; localStorage.setItem(LS + 'side', side); layout(); };
-  $('.min').onclick = () => { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); };
-  $('.fab').onclick = () => { collapsed = false; localStorage.setItem(LS + 'collapsed', '0'); layout(); };
+  $('.min').onclick = () => { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); updateBoxes(); };
+  $('.fab').onclick = () => { collapsed = !collapsed; if (collapsed) setSelecting(false); localStorage.setItem(LS + 'collapsed', collapsed ? '1' : '0'); layout(); updateBoxes(); };
   for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab === 'element' && !selected) setSelecting(true); if (tab !== 'element') setSelecting(false); renderAll(); };
   const authorInput = $('.author');
   authorInput.value = localStorage.getItem(LS + 'author') || '';
