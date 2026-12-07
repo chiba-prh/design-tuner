@@ -178,10 +178,10 @@
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="panel">
-      <header>
+      <header title="ドラッグでパネルを動かせます（ダブルクリックで元の位置）">
         <b>Design Tuner</b>
         <span class="width"></span>
-        <button class="icon side" title="パネルを左右に移動">⇆</button>
+        <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
       </header>
       <nav>
@@ -210,7 +210,9 @@
     .fab{position:fixed;bottom:16px;right:16px;pointer-events:auto;background:#1f6feb;color:#fff;border:0;border-radius:999px;
       padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;display:none}
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
-    header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa}
+    header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
+    header .icon{cursor:pointer}
+    .panel.dragging{opacity:.92;box-shadow:0 16px 40px rgba(0,0,0,.28)}
     header b{font-size:13px}.width{margin-left:auto;color:#57606a;font-size:11px}
     .icon{border:0;background:transparent;cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px;color:#57606a}
     .icon:hover{background:#eaeef2}
@@ -261,6 +263,13 @@
     .hint{color:#57606a;line-height:1.6;margin:4px 0}
     .warn{color:#9a6700;background:#fff8c5;border:1px solid #eedc82;border-radius:6px;padding:6px 8px;line-height:1.5;margin:6px 0}
     .pick{width:100%;margin-bottom:8px}
+    .tool{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
+    .inspect{display:inline-flex;align-items:center;gap:6px;border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;color:#1f2328}
+    .inspect:hover{background:#f3f4f6}
+    .inspect .ico{display:inline-flex;color:#57606a}
+    .inspect.on{background:#e8f0fe;border-color:#1f6feb;color:#1f6feb;font-weight:700}
+    .inspect.on .ico{color:#1f6feb}
+    .toolhint{color:#8c959f;font-size:10px}
     .pick.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .opts{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
     textarea{width:100%;min-height:64px;resize:vertical}
@@ -281,19 +290,65 @@
 
   const panel = $('.panel');
   const main = $('main');
+  // ドラッグで動かした位置（無ければ左右の端に寄せる）
+  let pos = (() => { try { return JSON.parse(localStorage.getItem(LS + 'pos') || 'null'); } catch { return null; } })();
+  function placePanel() {
+    if (!pos) {
+      Object.assign(panel.style, { left: '', right: '', top: '', bottom: '', height: '' });
+      return;
+    }
+    const w = panel.offsetWidth || 340;
+    const hMax = window.innerHeight - 20;
+    const height = Math.min(pos.h || hMax, hMax);
+    const x = Math.min(Math.max(pos.x, 0), window.innerWidth - w);
+    const y = Math.min(Math.max(pos.y, 0), window.innerHeight - Math.min(height, 120));
+    Object.assign(panel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto', height: Math.min(height, window.innerHeight - y - 10) + 'px' });
+  }
+  {
+    const head = $('header');
+    let start = null;
+    head.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      start = { mx: e.clientX, my: e.clientY, x: r.left, y: r.top, h: r.height };
+      head.setPointerCapture(e.pointerId);
+      panel.classList.add('dragging');
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', e => {
+      if (!start) return;
+      pos = { x: start.x + e.clientX - start.mx, y: start.y + e.clientY - start.my, h: start.h };
+      placePanel();
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      panel.classList.remove('dragging');
+      if (pos) localStorage.setItem(LS + 'pos', JSON.stringify(pos));
+    };
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+    head.addEventListener('dblclick', e => { if (e.target.closest('button')) return; pos = null; localStorage.removeItem(LS + 'pos'); placePanel(); });
+    window.addEventListener('resize', () => placePanel());
+  }
   function layout() {
     panel.classList.toggle('right', side === 'right');
     panel.classList.toggle('left', side === 'left');
+    placePanel();
     $('.fab').style.right = side === 'right' ? '16px' : 'auto';
     $('.fab').style.left = side === 'left' ? '16px' : 'auto';
     panel.style.display = collapsed ? 'none' : 'flex';
     $('.fab').style.display = 'block';
     $('.fab').classList.toggle('open', !collapsed);
   }
-  $('.side').onclick = () => { side = side === 'right' ? 'left' : 'right'; localStorage.setItem(LS + 'side', side); layout(); };
+  $('.side').onclick = () => {
+    if (pos) { pos = null; localStorage.removeItem(LS + 'pos'); }   // ドラッグで動かしていたら、まず端に戻す
+    else { side = side === 'right' ? 'left' : 'right'; localStorage.setItem(LS + 'side', side); }
+    layout();
+  };
   $('.min').onclick = () => { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); updateBoxes(); };
   $('.fab').onclick = () => { collapsed = !collapsed; if (collapsed) setSelecting(false); localStorage.setItem(LS + 'collapsed', collapsed ? '1' : '0'); layout(); updateBoxes(); };
-  for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab === 'element' && !selected) setSelecting(true); if (tab !== 'element') setSelecting(false); renderAll(); };
+  for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; renderAll(); };
   const authorInput = $('.author');
   authorInput.value = localStorage.getItem(LS + 'author') || '';
   authorInput.oninput = () => { localStorage.setItem(LS + 'author', authorInput.value.trim()); authorInput.classList.remove('need'); };
@@ -409,6 +464,22 @@
     return s;
   }
 
+  // ---------- 選択モードのボタン（DevTools の「ページ内の要素を選択」と同じ形） ----------
+  const INSPECT_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+    '<path d="M6.5 13.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h9A1.5 1.5 0 0 1 13.5 3v3.5"/>' +
+    '<path d="M8 8l6.5 2.4-2.9 1.2-1.2 2.9z" fill="currentColor" stroke-linejoin="round"/></svg>';
+  function inspectTool() {
+    return h('div', { class: 'tool' },
+      h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
+        h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
+      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリック／Escで終了' : 'Ctrl+Shift+C'));
+  }
+  function toggleSelecting(on = !selecting) {
+    setSelecting(on);
+    if (on) moving = false;
+    renderAll();
+  }
+
   // ---------- 全体（トークン）タブ ----------
   function renderTokens() {
     if (!tokens.length) {
@@ -418,6 +489,7 @@
       return;
     }
     main.append(h('p', { class: 'hint' }, 'サイト全体で共通の値です。変えると、その値を使っている所がすべて変わります。'));
+    main.append(inspectTool());
     let group = null;
     for (const t of tokens) {
       if (t.group !== group) { group = t.group; main.append(h('h4', {}, group || 'トークン')); }
@@ -595,8 +667,7 @@
   }
 
   function renderElement() {
-    main.append(h('button', { class: 'btn pick' + (selecting ? ' on' : ''), onclick: () => { setSelecting(!selecting); renderAll(); } },
-      selecting ? '選択モード ON（ページ上の要素をクリック／Escで終了）' : '要素を選ぶ'));
+    main.append(inspectTool());
     if (!selected) {
       main.append(h('p', { class: 'hint' }, 'ページ上で調整したい文字やブロックをクリックしてください。リンクやボタンも、選択モード中は押しても移動しません。'));
       return;
@@ -733,6 +804,7 @@
 
   // ---------- 依頼タブ ----------
   function renderRequests() {
+    main.append(inspectTool());
     main.append(h('p', { class: 'hint', html:
       'パネルで変えられないこと（文章・レイアウト・画像の差し替えなど）を AI に頼むための箱です。<br>' +
       '要素タブで要素を選んで依頼を書き、Claude / Codex に<b>「design-tuner の依頼を処理して」</b>と伝えてください。' }));
@@ -806,6 +878,7 @@
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c' && !collapsed) { e.preventDefault(); toggleSelecting(); }
   }, true);
   window.addEventListener('scroll', () => requestAnimationFrame(updateBoxes), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });
