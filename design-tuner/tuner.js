@@ -131,10 +131,14 @@
     return `${kindOf(sec)}${name ? `「${name.length > 20 ? name.slice(0, 20) + '…' : name}」` : ''}の中`;
   }
   const describeSel = sel => { try { const el = document.querySelector(sel); return el ? describe(el) : '（このページには見つかりません）'; } catch { return sel; } };
+  let multiSel = [];         // 範囲選択で選んだ要素（scope = 'multi'）
+  const isMulti = () => scope === 'multi' && multiSel.length > 0;
+  const multiSelector = () => multiSel.filter(e => document.contains(e)).map(uniqueSelector).join(', ');
   const currentSelector = () => {
     if (!selected) return null;
     const g = scopeGroup();
     if (g) return groupSelector(g);
+    if (isMulti()) return multiSelector();
     return (scope === 'class' && classSelector(selected)) || uniqueSelector(selected);
   };
 
@@ -204,6 +208,8 @@
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
     <div class="gboxes"></div>
     <div class="rboxes"></div>
+    <div class="rangebox"></div>
+    <div class="mboxes"></div>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
@@ -273,6 +279,11 @@
     .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     footer .chip button{border:0;background:transparent;padding:0 3px;color:#8250df;font-size:12px}
     .rboxes{position:fixed;inset:0;pointer-events:none}
+    .rangebox{position:fixed;display:none;pointer-events:none;border:1.5px dashed #1f6feb;background:rgba(31,111,235,.08)}
+    .mboxes{position:fixed;inset:0;pointer-events:none}
+    .mbox{position:fixed;outline:2px solid #1f6feb;background:rgba(31,111,235,.06)}
+    .mbox span{position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
+    .tool .inspect+.inspect{margin-left:-2px}
     .rbox{position:fixed;outline:2px solid #8250df;background:rgba(130,80,223,.08);border-radius:2px}
     .rbox span{position:absolute;left:-2px;top:-20px;background:#8250df;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
@@ -606,10 +617,49 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Alt+C で切り替え）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'Alt+C')),
-      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
+      h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
+        h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択'),
+      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Escでやめる' : selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
+  }
+  const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+    '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" stroke-dasharray="2.5 2"/><rect x="5" y="5" width="6" height="6" fill="currentColor" stroke="none" opacity=".35"/></svg>';
+  // ---------- 範囲選択：ドラッグで四角を描き、当たった要素（文章・見出し・画像・ボタンなど目に見える中身）をまとめて選ぶ ----------
+  let rangeMode = false, rangeStart = null;
+  function setRangeMode(on) {
+    rangeMode = on;
+    if (on) { setSelecting(false); setGroupAdding(false); if (pickingForChat) setPickingForChat(false); }
+    document.documentElement.style.cursor = on ? 'crosshair' : '';
+    $('.rangebox').style.display = 'none';
+    renderAll();
+  }
+  const isContent = el => MEDIA_TAGS.test(el.tagName) || /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL)$/.test(el.tagName) ||
+    [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+  function pickInRect(x1, y1, x2, y2) {
+    const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
+    const hits = [];
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el === hostEl || hostEl.contains(el) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SOURCE|BR)$/.test(el.tagName)) continue;
+      if (!isContent(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (r.right < L || r.left > R || r.bottom < T || r.top > B) continue;   // 当たっていない
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
+      hits.push(el);
+    }
+    // 外側の要素が選ばれていれば、その中の要素は外す（文章とその中の文字の一部 → 文章だけ）
+    return hits.filter(el => !hits.some(o => o !== el && o.contains(el))).slice(0, 60);
+  }
+  function selectMany(els) {
+    if (!els.length) { setStatus('四角の中に選べる要素がありませんでした。', 'err'); return; }
+    if (els.length === 1) { selected = els[0]; scope = 'one'; multiSel = []; }
+    else { multiSel = els; selected = els[0]; scope = 'multi'; }
+    childTrail = []; media = mediaForWidth(); tab = 'element';
+    setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
+    renderAll(); updateBoxes();
   }
   function toggleSelecting(on = !selecting) {
-    if (on) { setGroupAdding(false); if (pickingForChat) setPickingForChat(false); }
+    if (on) { setGroupAdding(false); if (pickingForChat) setPickingForChat(false); if (rangeMode) { rangeMode = false; $('.rangebox').style.display = 'none'; } }
     setSelecting(on);
     renderAll();
   }
@@ -881,7 +931,8 @@
           onclick: () => selectChild() }, '↓ 子要素を選ぶ')),
       h('div', { class: 'ename', title: sel }, h('b', {}, kindOf(selected)), snippetOf(selected) ? `「${snippetOf(selected)}」` : ''),
       // 高さを2行に固定（押すたびに下のボタンの位置が変わらないように）。全文はマウスを当てると出る
-      scopeGroup() ? h('div', { class: 'gnote selcode', style: `--gc:${scopeGroup().color}` }, h('i', { class: 'gdot' }), ` グループ「${scopeGroup().name}」の ${scopeGroup().members.length}個をまとめて調整中`)
+      isMulti() ? h('div', { class: 'selcode place', title: multiSel.map(describe).join(' / ') }, `範囲で選んだ ${multiSel.length}個をまとめて調整中：${multiSel.slice(0, 4).map(e => kindOf(e)).join('・')}${multiSel.length > 4 ? '…' : ''}`)
+      : scopeGroup() ? h('div', { class: 'gnote selcode', style: `--gc:${scopeGroup().color}` }, h('i', { class: 'gdot' }), ` グループ「${scopeGroup().name}」の ${scopeGroup().members.length}個をまとめて調整中`)
         : h('div', { class: 'selcode place', title: sel }, placeOf(selected))));
 
     const opts = h('div', { class: 'opts' });
@@ -892,6 +943,26 @@
     const segMedia = h('div', { class: 'seg' },
       ...[['all', 'PC・SP共通'], ['pc', 'PCだけ'], ['sp', 'SPだけ']].map(([k, l]) =>
         h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l)));
+    if (isMulti()) {
+      // 範囲で選んだ要素：まとめて調整。グループとして残すこともできる
+      opts.append(h('div', { class: 'seg' },
+        h('button', { class: 'on' }, `範囲で選んだ ${multiSel.length}個`),
+        h('button', { onclick: () => { scope = 'one'; multiSel = []; renderAll(); updateBoxes(); } }, '1つ目だけにする')));
+      opts.append(h('button', { class: 'btn', onclick: () => {
+        const g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
+        groups.push(g);
+        const before = multiSelector();
+        g.members.push(...multiSel.map(uniqueSelector));
+        moveRules(before, groupSelector(g), g.name);
+        multiSel = []; scope = 'g:' + g.id;
+        applyLive(); saveGroups(); renderAll(); updateBoxes();
+        setStatus(`「${g.name}」としてグループにしました（名前はグループタブで変えられます）。`, 'ok');
+      } }, 'この範囲をグループにする'));
+      opts.append(segMedia);
+      main.append(opts);
+      renderControls(sel, selected, { label: `範囲で選んだ ${multiSel.length}個` });
+      return;
+    }
     opts.append(segScope);
     // この要素が入っているグループ → 「同じグループ」でグループ全体をまとめて選ぶ
     const isMember = g => g.members.some(m => { try { return selected.matches(m); } catch { return false; } });
@@ -1319,6 +1390,7 @@
     if (tab === 'element' && selected && document.contains(selected)) {
       const g = scopeGroup();
       if (g) return { selector: groupSelector(g), group: g.name, element: `グループ「${g.name}」（${g.members.length}個）`, label: `グループ「${g.name}」` };
+      if (isMulti()) return { selector: multiSelector(), group: '', element: `範囲で選んだ ${multiSel.length}個（${multiSel.slice(0, 3).map(describe).join('、')}${multiSel.length > 3 ? ' など' : ''}）`, label: `範囲で選んだ ${multiSel.length}個` };
       return { selector: currentSelector(), group: '', element: describe(selected), label: describe(selected) };
     }
     return { selector: '', group: '', element: 'ページ全体', label: 'ページ全体' };
@@ -1545,10 +1617,23 @@
       }
     }
   }
+  function drawMultiBoxes() {
+    const wrap = $('.mboxes');
+    wrap.innerHTML = '';
+    if (!isMulti() || tab !== 'element' || collapsed) return;
+    multiSel.forEach((el, i) => {
+      if (!document.contains(el)) return;
+      const r = el.getBoundingClientRect();
+      const b = h('div', { class: 'mbox', style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px` });
+      if (i === 0) b.append(h('span', {}, `範囲で選んだ ${multiSel.length}個`));
+      wrap.append(b);
+    });
+  }
   function updateBoxes() {
     drawGroupBoxes();
     drawRefBoxes();
-    if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
+    drawMultiBoxes();
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
@@ -1569,7 +1654,31 @@
   }
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
-  const canDrag = e => !editing && !groupAdding && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && selected.contains(e.target);
+  document.addEventListener('mousedown', e => {
+    if (!rangeMode || e.button !== 0 || inPanel(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    rangeStart = { x: e.clientX, y: e.clientY };
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!rangeMode || !rangeStart) return;
+    e.preventDefault();
+    const b = $('.rangebox');
+    Object.assign(b.style, { display: 'block', left: Math.min(rangeStart.x, e.clientX) + 'px', top: Math.min(rangeStart.y, e.clientY) + 'px',
+      width: Math.abs(e.clientX - rangeStart.x) + 'px', height: Math.abs(e.clientY - rangeStart.y) + 'px' });
+  }, true);
+  document.addEventListener('mouseup', e => {
+    if (!rangeMode || !rangeStart) return;
+    e.preventDefault(); e.stopPropagation();
+    const st = rangeStart; rangeStart = null;
+    $('.rangebox').style.display = 'none';
+    suppressClick = true;
+    if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 6) return;   // ほぼ動いていなければ何もしない
+    const els = pickInRect(st.x, st.y, e.clientX, e.clientY);
+    rangeMode = false; document.documentElement.style.cursor = '';
+    selectMany(els);
+  }, true);
+  const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
+  const canDrag = e => !editing && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
@@ -1595,7 +1704,8 @@
     if (!inPanel(e)) {
       const over = canDrag(e);
       document.documentElement.style.cursor = over ? 'move' : (selecting ? 'crosshair' : (groupAdding ? 'copy' : ''));
-      if (!selecting && !groupAdding) { if (over) place(selected, hoverBox); else hoverBox.style.display = 'none'; }
+      if (!selecting && !groupAdding && !rangeMode) { if (over && !isMulti()) place(selected, hoverBox); else hoverBox.style.display = 'none'; }
+      if (rangeMode) document.documentElement.style.cursor = 'crosshair';
     }
     if (!(selecting || groupAdding || pickingForChat) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
     const el = e.target;
@@ -1622,14 +1732,14 @@
       return;
     }
     if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
-    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
     const el = e.target;
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     beforeClick = selected;
-    selected = el; scope = 'one'; childTrail = [];
+    selected = el; scope = 'one'; childTrail = []; multiSel = [];
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
     setSelecting(false);       // 選んだら選択モードは終わり（DevTools と同じ）。選んだ要素はドラッグ・矢印キー・ダブルクリックで扱える
     hoverBox.style.display = 'none';
@@ -1651,6 +1761,7 @@
       }
     }
     if (e.key === 'Escape' && pickingForChat) { setPickingForChat(false); return; }
+    if (e.key === 'Escape' && rangeMode) { rangeStart = null; setRangeMode(false); return; }
     if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
     if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
