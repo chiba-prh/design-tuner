@@ -272,6 +272,9 @@
     .gname{font-weight:700;line-height:1.5}
     .gprev{color:#8c959f;font-size:10px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
     details.grp[open] .gprev{display:none}
+    .gprev.sw{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
+    .gprev.sw i{display:block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.15)}
+    details.grp[open] .gprev.sw{display:none}
     .tool{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
     .inspect{display:inline-flex;align-items:center;gap:6px;border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;color:#1f2328}
     .inspect:hover{background:#f3f4f6}
@@ -511,15 +514,23 @@
     }
     for (const g of groups) {
       const key = g.name || 'トークン';
-      const allFont = g.items.every(t => tokenType(savedTokens[t.name] ?? t.value) === 'font');
-      const isOpen = openState[key] ?? !allFont;
-      const preview = allFont ? g.items.map(t => String(tokenValues[t.name] || '').split(',')[0].replace(/["']/g, '').trim()).join(' / ') : '';
+      const isOpen = openState[key] ?? false;   // 最初はすべてたたむ（使うときだけ開く）
       const det = h('details', { class: 'grp', open: isOpen },
-        h('summary', {}, h('span', { class: 'gname' }, key), preview ? h('span', { class: 'gprev', title: preview }, preview) : null));
+        h('summary', {}, h('span', { class: 'gname' }, key), groupPreview(g.items)));
       det.addEventListener('toggle', () => { openState[key] = det.open; localStorage.setItem(LS + 'groups', JSON.stringify(openState)); });
       main.append(det);
       for (const t of g.items) det.append(tokenRow(t));
     }
+  }
+  // たたんだまとまりの横に出す今の値（色は見本、フォントは名前、そのほかは数値）
+  function groupPreview(items) {
+    const types = items.map(t => tokenType(savedTokens[t.name] ?? t.value));
+    if (types.every(x => x === 'color'))
+      return h('span', { class: 'gprev sw' }, items.map(t => h('i', { style: `background:${tokenValues[t.name]}`, title: (t.label || t.name) + ' ' + tokenValues[t.name] })));
+    const text = items.map((t, i) => types[i] === 'font'
+      ? String(tokenValues[t.name] || '').split(',')[0].replace(/["']/g, '').trim()
+      : String(tokenValues[t.name] || '')).join(' / ');
+    return h('span', { class: 'gprev', title: text }, text);
   }
   function tokenRow(t) {
     {
