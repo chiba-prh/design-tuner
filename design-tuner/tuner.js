@@ -1204,9 +1204,22 @@
     $('.askto').innerHTML = '';
     $('.askto').append(t ? h('span', {}, '対象：', h('b', {}, t.label)) : h('span', {}, '開いている依頼の続きは、上の欄に書いてください'));
   }
+  // 指示を送るとき、その要素（グループ）の「パネルで変えたけれど未保存の値」を添える（AI からは保存した値しか見えないため）
+  function unsavedNote(sel) {
+    if (!sel) return '';
+    const before = JSON.parse(savedRules);
+    const parts = [];
+    for (const m of ['all', 'pc', 'sp']) {
+      const now = (rules[m] || {})[sel] || {}, was = (before[m] || {})[sel] || {};
+      for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${k}: ${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+    }
+    return parts.length ? `
+（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${window.innerWidth}px で確認）` : '';
+  }
   async function postRequest(t, text, mediaFor = media) {
     if (!text.trim()) return null;
     if (!requireAuthor()) return null;
+    if (!t.kind) text = text + unsavedNote(t.selector);
     try {
       const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text,
