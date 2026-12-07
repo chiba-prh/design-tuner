@@ -6,6 +6,8 @@
 **この文書を初めて読む AI へ**：design-tuner はフォルダを置くだけでは動かない。人に頼まれたら、まず「1. 導入」（このサイトに合わせた準備）を行い、以後は「編集モード起動して」で「2. 起動」を行う。必要なのは Node.js 18 以上だけ（追加のパッケージは不要）。
 - コマンドの確認を毎回求められないよう、導入時に人の了承を得て、作業フォルダの `.claude/settings.local.json` の `permissions.allow` に `"Bash(node design-tuner/server.mjs:*)"` と `"Bash(node design-tuner/req.mjs:*)"` を足すとよい。
 
+**URL を渡されたとき**（例：「https://chiba-prh.github.io/design-tuner-guide/ これ使って」「https://github.com/chiba-prh/design-tuner を使って」）は、「0. 取り込み」→「1. 導入」→「2. 起動」の順に進める。
+
 人がよく言う依頼と、対応する節：
 
 | 言われたこと | やること |
@@ -55,6 +57,15 @@
 - **単独行のコメント** → パネルでのグループ見出し。**同じ行の後ろのコメント** → その変数の日本語ラベル。デザイナーさんが読む名前なので必ず付ける。
 - 値は `48px` `1.6` `#1f4e79` のような **単純な値** にする（スライダーで動かせる）。`clamp()` も使えるが、スライダーは効かず文字入力になる。
 - SP用に値を変えたいときは、`:root` の後に `@media (max-width: 767px) { :root { --fs-h1: 32px; } }` のように書く（パネルが書き換えるのは最初の `:root` だけ）。
+
+---
+
+## 0. 取り込み（URL を渡されたとき）
+
+1. `git clone --depth 1 https://github.com/chiba-prh/design-tuner <一時フォルダ>` で取得する（git が無ければ `https://github.com/chiba-prh/design-tuner/archive/refs/heads/main.zip`）。
+2. その中の `design-tuner/` フォルダを、今の作業フォルダ（サイトのフォルダ）の直下にコピーする。
+   - すでに `design-tuner/` がある場合は **`design-tuner/data/` だけ残して** ほかを置き換える（更新）。
+3. 一時フォルダは消す。続けて「1. 導入」へ。
 
 ---
 
