@@ -377,7 +377,7 @@
     textarea{width:100%;min-height:64px;resize:vertical}
     .req{border:1px solid #eaeef2;border-radius:8px;padding:8px;margin-bottom:6px;line-height:1.5}
     .req .meta{color:#8c959f;font-size:10px}
-    .req.done{opacity:.55}
+
     .badge{display:inline-block;font-size:10px;border-radius:999px;padding:0 6px;background:#ddf4ff;color:#0969da;margin-right:4px}
     .req.done .badge{background:#dafbe1;color:#1a7f37}
     .req.clickable{cursor:pointer}.req.clickable:hover{border-color:#8250df;background:#fbf8ff}
