@@ -572,7 +572,7 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
-      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・ダブルクリックで文章を書き換え／Escで終了' : 'Ctrl+Shift+C'));
+      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・ドラッグ／←→↑↓で動かす・ダブルクリックで文章を書き換え／Escで終了' : 'Ctrl+Shift+C'));
   }
   function toggleSelecting(on = !selecting) {
     if (on) setGroupAdding(false);
@@ -710,7 +710,7 @@
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
     return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
-      '上の「移動」を ON にすると、選んだ要素をドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
+      '選択モード中は、選んだ要素をそのままドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
   }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
@@ -807,7 +807,6 @@
   }
   function renderElement() {
     main.append(inspectTool());
-    main.append(moveTool());
     if (!selected) {
       main.append(h('p', { class: 'hint' }, 'ページ上で調整したい文字やブロックをクリックしてください。リンクやボタンも、選択モード中は押しても移動しません。'));
       return;
@@ -1388,7 +1387,7 @@
   }
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
-  const canDrag = e => !editing && moving && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
+  const canDrag = e => !editing && selecting && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
@@ -1446,8 +1445,8 @@
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
-    // 「移動」ON で要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
-    if (moving && tab === 'element' && selected && ctlSel && !collapsed) {
+    // 選択モード中に要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
+    if (selecting && tab === 'element' && selected && ctlSel && !collapsed) {
       const a = shadow.activeElement;
       const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
