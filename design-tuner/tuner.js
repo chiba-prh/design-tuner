@@ -1544,6 +1544,19 @@
   // AI の返事・状態の変化を拾うため、5秒ごとに読み直す（書いている途中は画面を作り直さない）
   let lastReqJson = '';
   let aiAuto = false, loadedMtimes = '';
+  // 再読み込みしても、開いていたタブ・スレッド・スクロール位置を戻す
+  function autoReload(msg) {
+    setStatus(msg, 'ok');
+    try { sessionStorage.setItem(LS + 'restore', JSON.stringify({ tab, openReq, y: window.scrollY, at: Date.now() })); } catch {}
+    setTimeout(() => location.reload(), 1200);
+  }
+  function restoreAfterReload() {
+    let r = null;
+    try { r = JSON.parse(sessionStorage.getItem(LS + 'restore') || 'null'); sessionStorage.removeItem(LS + 'restore'); } catch {}
+    if (!r || Date.now() - r.at > 60000) return;
+    tab = r.tab || tab; openReq = r.openReq || null;
+    setTimeout(() => { window.scrollTo(0, r.y || 0); setStatus('AI の作業を反映しました。', 'ok'); }, 400);
+  }
   function showReloadNotice(msg) {
     const st = $('.status');
     st.className = 'status ok notice';
@@ -1579,7 +1592,11 @@
     try {
       const list = await (await fetch(API + '/__tuner/requests')).json();
       const nowDone = list.filter(r => r.status === 'done' && (requests.find(x => x.id === r.id) || {}).status !== 'done');
-      if (lastReqJson && nowDone.length) showReloadNotice(`AI の作業が終わりました（${nowDone.length}件）。再読み込みすると反映されます。`);
+      if (lastReqJson && nowDone.length) {
+        // AI の作業が終わったら、自動で再読み込みして反映を見せる（保存していない調整があるときだけは、消えないようボタンで）
+        if (!isDirty()) autoReload(`AI の作業が終わりました（${nowDone.length}件）。再読み込みします…`);
+        else showReloadNotice(`AI の作業が終わりました（${nowDone.length}件）。保存していない調整があるので、保存するか元に戻してから再読み込みしてください。`);
+      }
       const js = JSON.stringify(list);
       if (js === lastReqJson) return;
       lastReqJson = js; requests = list;
@@ -1867,6 +1884,7 @@
       config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || []; texts = s.texts || [];
       lastReqJson = JSON.stringify(requests); updateReqBadge();
       aiAuto = (s.ai || {}).mode === 'claude'; loadedMtimes = s.mtimes || '';
+      restoreAfterReload();
       pollAI();
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
