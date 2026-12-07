@@ -1329,25 +1329,35 @@
     ta.selectionStart = ta.selectionEnd = a + text.length;
     ta.dispatchEvent(new Event('input'));
   }
-  function addChatRef(el, sameKind) {
+  // 入力欄に入れる印：中の文字の先頭3文字（例【高野川…】）。文字が無ければ種類（【画像】）
+  function tokenFor(el, sameKind) {
+    const t = (el.getAttribute('alt') || el.textContent || '').replace(/\s+/g, '').trim();
+    const head = t ? (t.length > 3 ? t.slice(0, 3) + '…' : t) : kindOf(el);
+    return `【${head}${sameKind ? '（同じ種類すべて）' : ''}】`;
+  }
+  function addChatRef(el, sameKind, focus = !pickingForChat) {
     const selector = sameKind && classSelector(el) ? classSelector(el) : uniqueSelector(el);
+    if (chatRefs.some(r => r.selector === selector)) return;   // 同じ要素は重ねて入れない
     const n = ++refSeq;
-    const ref = { n, selector, desc: describe(el) + (sameKind && classSelector(el) ? `（同じ種類すべて ${count(selector)}個）` : ''), el };
+    const mark = tokenFor(el, sameKind && !!classSelector(el));
+    const ref = { n, selector, mark, desc: describe(el) + (sameKind && classSelector(el) ? `（同じ種類すべて ${count(selector)}個）` : ''), el };
     chatRefs.push(ref);
     // 入れる先：最後にカーソルがあった欄（画面が作り直されていたら、開いているスレッドの欄 → 下の指示欄）
     const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
-    const t = snippetOf(el, 10);
-    insertAtCaret(target, `【${circ(n)}${kindOf(el)}${t ? `「${t}」` : ''}${sameKind && classSelector(el) ? '（同じ種類すべて）' : ''}】`);
-    if (!pickingForChat) target.focus();   // 書いている途中で選んだときは、そのまま続きを書けるように
+    insertAtCaret(target, mark);
+    if (focus) target.focus();   // 書いている途中で選んだときは、そのまま続きを書けるように
     renderChatRefs(); updateBoxes();
   }
-  function addChatRefMany(els) {
+  function addChatRefMany(els, focus = true) {
+    const selector = els.map(uniqueSelector).join(', ');
+    if (chatRefs.some(r => r.selector === selector)) return;
     const n = ++refSeq;
-    const ref = { n, selector: els.map(uniqueSelector).join(', '), desc: `範囲で選んだ ${els.length}個（${els.slice(0, 3).map(describe).join('、')}${els.length > 3 ? ' など' : ''}）`, el: els[0], els };
+    const mark = `【範囲${els.length}個】`;
+    const ref = { n, selector, mark, desc: `範囲で選んだ ${els.length}個（${els.slice(0, 3).map(describe).join('、')}${els.length > 3 ? ' など' : ''}）`, el: els[0], els };
     chatRefs.push(ref);
     const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
-    insertAtCaret(target, `【${circ(n)}範囲で選んだ ${els.length}個】`);
-    target.focus();
+    insertAtCaret(target, mark);
+    if (focus) target.focus();
     renderChatRefs(); updateBoxes();
   }
   // 指示欄に書いている途中か（その時に選んだ要素は、自動で【①…】として入れる）
@@ -1359,7 +1369,7 @@
     const box = $('.askrefs');
     box.innerHTML = '';
     for (const r of chatRefs) box.append(h('span', { class: 'chip', title: r.selector },
-      h('span', {}, `${circ(r.n)} ${r.desc}`),
+      h('span', {}, `${r.mark} ${r.desc}`),
       h('button', { title: '外す', onclick: () => { chatRefs = chatRefs.filter(x => x !== r); renderChatRefs(); updateBoxes(); } }, '×')));
     updateAskTo();
   }
@@ -1372,7 +1382,7 @@
         if (!el || !document.contains(el)) return;
         const b = el.getBoundingClientRect();
         if (!b.width && !b.height) return;
-        wrap.append(h('div', { class: 'rbox', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` }, i === 0 ? h('span', {}, circ(r.n)) : null));
+        wrap.append(h('div', { class: 'rbox', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` }, i === 0 ? h('span', {}, r.mark) : null));
       });
     }
   }
@@ -1381,7 +1391,7 @@
     return chatRefs.map(r => {
       const el = r.el && document.contains(r.el) ? r.el : null;
       const cs = el && getComputedStyle(el), b = el && el.getBoundingClientRect();
-      return { n: r.n, mark: circ(r.n), selector: r.selector, element: r.desc,
+      return { n: r.n, mark: r.mark || circ(r.n), selector: r.selector, element: r.desc,
         now: el ? { width: Math.round(b.width) + 'px', height: Math.round(b.height) + 'px', fontSize: cs.fontSize, viewport: window.innerWidth + 'px' } : null };
     });
   }
@@ -1715,7 +1725,7 @@
     rangeMode = false; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = '';
     try { window.getSelection().removeAllRanges(); } catch {}
     selectMany(els);
-    if (wasComposing && els.length) { if (els.length === 1) addChatRef(els[0], false); else addChatRefMany(els); }
+    if (els.length) { if (els.length === 1) addChatRef(els[0], false, wasComposing); else addChatRefMany(els, wasComposing); }
   }, true);
   const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
   const canDrag = e => !editing && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
@@ -1786,7 +1796,7 @@
     tab = openReq && tab === 'requests' ? tab : 'element';
     const wasComposing = composing();
     renderAll(); updateBoxes();
-    if (wasComposing) addChatRef(el, false);
+    addChatRef(el, false, wasComposing);
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
