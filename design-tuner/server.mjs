@@ -164,6 +164,9 @@ function parseDecls(body) {
   for (const m of body.matchAll(/\/\*\s*dt-auto:\s*([\s\S]*?)\*\//g)) {
     try { (out.__auto = out.__auto || []).push(JSON.parse(m[1])); } catch {}
   }
+  // グループへの調整（/* dt-group: "グループ名" */）
+  const gm = body.match(/\/\*\s*dt-group:\s*([\s\S]*?)\*\//);
+  if (gm) { try { out.__group = JSON.parse(gm[1]); } catch {} }
   body.replace(/\/\*[\s\S]*?\*\//g, '').split(';').forEach(d => {
     const i = d.indexOf(':');
     if (i < 0) return;
@@ -212,7 +215,8 @@ function rulesToCss(rules, bp) {
   const block = (sel, decls, indent) => {
     const props = Object.entries(decls).filter(([p, v]) => !p.startsWith('__') && v !== '' && v != null);
     if (!props.length) return '';
-    const notes = (decls.__auto || []).map(a => `${indent}  /* dt-auto: ${JSON.stringify(a).replace(/\*\//g, '* /')} */\n`).join('');
+    const notes = (decls.__group ? `${indent}  /* dt-group: ${JSON.stringify(decls.__group).replace(/\*\//g, '* /')} */\n` : '') +
+      (decls.__auto || []).map(a => `${indent}  /* dt-auto: ${JSON.stringify(a).replace(/\*\//g, '* /')} */\n`).join('');
     return `${indent}${sel} {\n${notes}${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
   };
   let out = '';
@@ -274,6 +278,7 @@ async function handleApi(req, res, pathname) {
       tokens: tokensCss ? parseTokens(tokensCss) : [],
       rules: parseOverrides(overridesCss),
       requests: await readJson(path.join(DATA_DIR, 'requests.json'), []),
+      groups: await readJson(path.join(DATA_DIR, 'groups.json'), []),
     });
   }
   if (pathname === '/__tuner/save' && req.method === 'POST') {
@@ -299,6 +304,12 @@ async function handleApi(req, res, pathname) {
     console.log(`[保存] ${body.author || '（名前なし）'}さん: ${body.changes?.length || 0} 件の変更`);
     return send(res, 200, { ok: true });
   }
+  if (pathname === '/__tuner/groups' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (!Array.isArray(body.groups)) return send(res, 400, { error: 'groups must be an array' });
+    await writeJson(path.join(DATA_DIR, 'groups.json'), body.groups);
+    return send(res, 200, { ok: true });
+  }
   if (pathname === '/__tuner/request' && req.method === 'POST') {
     const body = await readBody(req);
     if (!body.text || !String(body.text).trim()) return send(res, 400, { error: 'text is empty' });
@@ -307,7 +318,7 @@ async function handleApi(req, res, pathname) {
     const item = {
       id: Date.now().toString(36), at: new Date().toISOString(), status: 'open',
       author: body.author || '', page: body.page || '', selector: body.selector || '',
-      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '',
+      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '',
     };
     list.push(item);
     await writeJson(p, list);

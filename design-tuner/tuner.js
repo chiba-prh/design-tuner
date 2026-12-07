@@ -108,7 +108,13 @@
     const cls = classesOf(el);
     return cls.length ? simple(el) : null;
   }
-  const currentSelector = () => !selected ? null : (scope === 'class' && classSelector(selected)) || uniqueSelector(selected);
+  const scopeGroup = () => scope.startsWith('g:') ? (groups.find(g => 'g:' + g.id === scope && g.members.length) || null) : null;
+  const currentSelector = () => {
+    if (!selected) return null;
+    const g = scopeGroup();
+    if (g) return groupSelector(g);
+    return (scope === 'class' && classSelector(selected)) || uniqueSelector(selected);
+  };
 
   // ---------- 履歴（元に戻す） ----------
   function snapshot() { return JSON.stringify({ tokenValues, rules }); }
@@ -174,6 +180,7 @@
   hostEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
   const shadow = hostEl.attachShadow({ mode: 'open' });
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
+    <div class="gboxes"></div>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
@@ -187,6 +194,7 @@
       <nav>
         <button data-tab="tokens">全体</button>
         <button data-tab="element">要素</button>
+        <button data-tab="group">グループ</button>
         <button data-tab="requests">AIへの依頼</button>
       </nav>
       <main></main>
@@ -263,6 +271,26 @@
     .hint{color:#57606a;line-height:1.6;margin:4px 0}
     .warn{color:#9a6700;background:#fff8c5;border:1px solid #eedc82;border-radius:6px;padding:6px 8px;line-height:1.5;margin:6px 0}
     .pick{width:100%;margin-bottom:8px}
+    .gboxes{position:fixed;inset:0;pointer-events:none}
+    .gbox{position:fixed;outline:2px solid var(--gc);background:color-mix(in srgb,var(--gc) 16%,transparent);border-radius:2px}
+    .gbox span{position:absolute;left:-2px;top:-20px;background:var(--gc);color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
+    .gadd{display:flex;gap:6px;margin-bottom:10px}.gadd input{flex:1}
+    .gcard{display:flex;align-items:center;gap:6px;border:1px solid #eaeef2;border-radius:8px;padding:6px 8px;margin-bottom:6px}
+    .gcard.on{border-color:var(--gc);box-shadow:0 0 0 1px var(--gc) inset;background:color-mix(in srgb,var(--gc) 7%,#fff)}
+    .gdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--gc);flex:none}
+    .gtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .gcount{color:#8c959f;font-size:10px;white-space:nowrap}
+    .gdel{border:0;background:transparent;color:#8c959f;cursor:pointer;font-size:14px;padding:0 4px}.gdel:hover{color:#cf222e}
+    .gedit{border:2px solid var(--gc);border-radius:10px;padding:8px;margin:10px 0;background:color-mix(in srgb,var(--gc) 6%,#fff)}
+    .ghead{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+    .gpick{width:100%}.gpick.on{background:var(--gc)!important;border-color:var(--gc)!important;color:#fff!important}
+    .gseg button{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+    .gseg button.on{background:var(--gc)!important;color:#fff}
+    .gseg button.on .gdot{background:#fff}
+    .gaddsel{width:100%;color:#57606a}
+    .gnote{color:var(--gc);font-weight:700;display:flex;align-items:center;gap:4px}
+    .gmem{display:flex;align-items:center;gap:6px;padding:3px 0;border-top:1px dashed #eaeef2}
+    .gmem code{flex:1;min-width:0;font-family:Consolas,monospace;font-size:11px;color:#0550ae;word-break:break-all}
     details.grp{border-top:1px solid #eaeef2}
     details.grp>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;padding:8px 0 6px;font-size:11px;color:#57606a;letter-spacing:.05em;user-select:none}
     details.grp>summary::-webkit-details-marker{display:none}
@@ -362,7 +390,7 @@
   };
   $('.min').onclick = () => { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); updateBoxes(); };
   $('.fab').onclick = () => { collapsed = !collapsed; if (collapsed) setSelecting(false); localStorage.setItem(LS + 'collapsed', collapsed ? '1' : '0'); layout(); updateBoxes(); };
-  for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; renderAll(); };
+  for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab !== 'group') setGroupAdding(false); renderAll(); updateBoxes(); };
   const authorInput = $('.author');
   authorInput.value = localStorage.getItem(LS + 'author') || '';
   authorInput.oninput = () => { localStorage.setItem(LS + 'author', authorInput.value.trim()); authorInput.classList.remove('need'); };
@@ -386,6 +414,7 @@
     main.innerHTML = '';
     if (tab === 'tokens') renderTokens();
     else if (tab === 'element') renderElement();
+    else if (tab === 'group') renderGroups();
     else renderRequests();
     updateFooter(); updateWidth();
   }
@@ -486,9 +515,10 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
-      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリック／Escで終了' : 'Ctrl+Shift+C'));
+      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・選んだ要素はドラッグで動かせる／Escで終了' : 'Ctrl+Shift+C'));
   }
   function toggleSelecting(on = !selecting) {
+    if (on) setGroupAdding(false);
     setSelecting(on);
     if (on) moving = false;
     renderAll();
@@ -569,10 +599,15 @@
     { sec: '背景・形', prop: 'background-color', label: '背景色', type: 'color', tok: 'color' },
     { sec: '背景・形', prop: 'border-radius', label: '角丸', type: 'length', tok: 'length' },
     { sec: '背景・形', prop: 'width', label: '幅', type: 'length', opt: { max: 1200 } },
+    { sec: '背景・形', prop: 'height', label: '高さ', type: 'length', opt: { max: 1200 }, when: (cs, el) => isNoText(el) },
     { sec: '背景・形', prop: 'max-width', label: '最大幅', type: 'length', opt: { max: 1600 } },
   ];
   const SIDES = ['top', 'right', 'bottom', 'left'];
   const QUICK = ['font-size', 'width', 'line-height'];
+  // 画像・動画・図など文字を持たない要素では、文字の項目（フォント・文字サイズ・色・行間など）を出さない
+  const MEDIA_TAGS = /^(IMG|PICTURE|SVG|VIDEO|CANVAS|IFRAME|OBJECT|EMBED)$/i;
+  const isNoText = el => MEDIA_TAGS.test(el.tagName) ||
+    (!(el.textContent || '').trim() && !!el.querySelector('img, picture, svg, video, canvas, iframe'));
 
   // ---------- 位置をずらす（position: relative でずらすのと同じ見た目。CSS の translate を使う） ----------
   let moving = false;
@@ -590,7 +625,7 @@
     }
   }
   function moveBy(dx, dy) {
-    const sel = currentSelector();
+    const sel = ctlSel;
     if (!sel) return;
     const { x, y } = parseTranslate(ruleFor(media, sel).translate);
     setTranslate(x + dx, y + dy, sel);
@@ -615,17 +650,15 @@
       h('div', { class: 'in move' }, h('span', {}, '横'), xi, h('span', {}, '縦'), yi),
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
-    const btn = h('button', { class: 'btn pick' + (moving ? ' on' : ''), style: 'margin:4px 0 2px',
-      onclick: () => { moving = !moving; if (moving) setSelecting(false); renderAll(); } },
-      moving ? 'キーで動かす ON（Escで終了）' : 'キーで動かす（←→↑↓ 1px／Shift 10px）');
-    return h('div', {}, row, btn);
+    return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
+      '選択モード中は、選んだ要素をドラッグで動かせます。←→↑↓キーで1px（Shiftで10px）。'));
   }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
     const own = ruleFor(media, sel)[prop];
     if (own != null) return { v: own, set: true };
     if (media !== 'all' && ruleFor('all', sel)[prop] != null) return { v: ruleFor('all', sel)[prop], set: false };
-    const cs = getComputedStyle(selected);
+    const cs = getComputedStyle(ctlEl);
     let v = cs.getPropertyValue(prop);
     if (prop === 'color' || prop === 'background-color') v = cs.getPropertyValue(prop) === 'rgba(0, 0, 0, 0)' ? 'transparent' : toHex(v);
     if (prop === 'font-family') v = v.split(',').slice(0, 2).join(',');
@@ -636,7 +669,8 @@
     const bucket = rules[media];
     const r = bucket[sel] = bucket[sel] || {};
     if (value === '' || value == null) delete r[prop]; else r[prop] = value;
-    if (!Object.keys(r).length) delete bucket[sel];
+    if (ctlGroup && sel === groupSelector(ctlGroup)) r.__group = ctlGroup.name;   // tuner.css に「どのグループへの調整か」を残す
+    if (!Object.keys(r).some(k => !k.startsWith('__'))) delete bucket[sel];
     applyLive();
     if (WIDTH_PROPS.includes(prop)) widenFor(sel);
   }
@@ -659,13 +693,13 @@
   function widenFor(sel) {
     clearAuto(sel);
     applyLive();
-    const el = selected;
+    const el = ctlEl;
     const own = ruleFor(media, sel);
     // 指定した幅（width があれば width、無ければ min-width / max-width）
     const want = [own.width, own['min-width'], own['max-width']].map(v => parseNum(v || '')).find(p => p && p.u === 'px');
     if (!el || !want) { renderAutoBox(sel); return; }
     const W = want.n;
-    const label = simple(el);
+    const label = ctlGroup ? `グループ「${ctlGroup.name}」` : simple(el);
     const px = (cs, k) => parseFloat(cs[k]) || 0;
     const add = (s, props, note) => {
       const r = rules[media][s] = rules[media][s] || {};
@@ -724,7 +758,8 @@
         h('button', { class: 'btn', disabled: !childOf(selected), title: childOf(selected) ? simple(childOf(selected)) : '中に要素がありません',
           onclick: () => selectChild() }, '↓ 子要素を選ぶ')),
       h('div', { class: 'ename' }, h('b', {}, selected.tagName.toLowerCase()), ' ', (selected.textContent || '').trim().slice(0, 24)),
-      h('code', {}, sel)));
+      scopeGroup() ? h('div', { class: 'gnote', style: `--gc:${scopeGroup().color}` }, h('i', { class: 'gdot' }), ` グループ「${scopeGroup().name}」の ${scopeGroup().members.length}個をまとめて調整中`)
+        : h('code', {}, sel)));
 
     const opts = h('div', { class: 'opts' });
     const segScope = h('div', { class: 'seg' },
@@ -734,7 +769,34 @@
     const segMedia = h('div', { class: 'seg' },
       ...[['all', 'PC・SP共通'], ['pc', 'PCだけ'], ['sp', 'SPだけ']].map(([k, l]) =>
         h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l)));
-    opts.append(segScope, segMedia);
+    opts.append(segScope);
+    // この要素が入っているグループ → 「同じグループ」でグループ全体をまとめて選ぶ
+    const isMember = g => g.members.some(m => { try { return selected.matches(m); } catch { return false; } });
+    const mine = groups.filter(isMember);
+    if (mine.length) {
+      opts.append(h('div', { class: 'seg gseg' }, mine.map(g => h('button', {
+        class: scope === 'g:' + g.id ? 'on' : '', style: `--gc:${g.color}`,
+        onclick: () => { scope = scope === 'g:' + g.id ? 'one' : 'g:' + g.id; renderAll(); updateBoxes(); },
+      }, h('i', { class: 'gdot' }), `同じグループ「${g.name}」（${g.members.length}個）`))));
+    }
+    // まだ入っていないグループに入れる
+    const others = groups.filter(g => !isMember(g));
+    const addSel = h('select', { class: 'gaddsel' }, h('option', { value: '' }, 'グループに入れる…'),
+      others.map(g => h('option', { value: g.id }, `「${g.name}」に入れる`)), h('option', { value: '__new' }, '＋ 新しいグループを作って入れる'));
+    addSel.addEventListener('change', () => {
+      const v = addSel.value;
+      if (!v) return;
+      const member = (scope === 'class' && classSelector(selected)) || uniqueSelector(selected);
+      let g = groups.find(x => x.id === v);
+      if (v === '__new') {
+        g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
+        groups.push(g);
+      }
+      scope = 'g:' + g.id;
+      changeMembers(g, list => list.push(member));
+    });
+    opts.append(addSel);
+    opts.append(segMedia);
     main.append(opts);
     // 中の文字が別の大きさ・色になっている（親の調整が見た目に出ない）ときだけ案内する
     const pcs = getComputedStyle(selected);
@@ -746,7 +808,17 @@
     if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
     if (media === 'pc' && vw < bp()) main.append(h('div', { class: 'warn' }, `「PCだけ」の調整は画面幅 ${bp()}px 以上で見えます。`));
 
-    const cs = getComputedStyle(selected);
+    const sg = scopeGroup();
+    renderControls(sel, selected, sg
+      ? { group: sg, label: `グループ「${sg.name}」（${sg.members.length}個）` }
+      : { label: `<${selected.tagName.toLowerCase()}> ${(selected.textContent || '').trim().slice(0, 40)}` });
+  }
+
+  // 調整項目一式（要素タブとグループタブで共通）。sel：書き込むセレクタ、refEl：今の値を読む見本の要素
+  let ctlEl = null, ctlSel = null, ctlGroup = null;
+  function renderControls(sel, refEl, ctx = {}) {
+    ctlEl = refEl; ctlSel = sel; ctlGroup = ctx.group || null;
+    const cs = getComputedStyle(refEl);
     // 同じ項目が「よく使う」と下のまとまりの両方にあるので、片方を変えたらもう片方も揃える
     const twins = {};
     const propRow = p => {
@@ -773,14 +845,16 @@
       return row;
     };
 
-    // よく使うもの（下のまとまりにも同じ項目があります）
+    // よく使うもの（下のまとまりにも同じ項目があります）。画像などは文字の項目を除き、幅・高さ
+    const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
-    for (const name of QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
+    for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
     main.append(moveControl(sel));
 
     let sec = null;
     for (const p of PROPS) {
-      if (p.when && !p.when(cs)) continue;
+      if (noText && p.sec === '文字') continue;
+      if (p.when && !p.when(cs, refEl)) continue;
       if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
       if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
       main.append(propRow(p));
@@ -791,7 +865,7 @@
     if (Object.keys(r).length) {
       main.append(h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => {
         pushHistory(); clearAuto(sel); delete rules[media][sel]; lastPush = 0; applyLive(); renderAll();
-      } }, `この要素の調整をすべて消す（${media === 'all' ? '共通' : media.toUpperCase()}）`)));
+      } }, `${ctx.group ? 'このグループ' : 'この要素'}の調整をすべて消す（${media === 'all' ? '共通' : media.toUpperCase()}）`)));
     }
 
     // AI への依頼
@@ -803,7 +877,7 @@
       try {
         const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           author: authorInput.value.trim(), page: location.pathname, selector: sel, media, text: ta.value,
-          element: `<${selected.tagName.toLowerCase()}> ${(selected.textContent || '').trim().slice(0, 40)}`,
+          element: ctx.label || '', group: ctx.group ? ctx.group.name : '',
         }) });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error);
@@ -863,6 +937,100 @@
     selected = c; scope = 'one'; renderAll(); updateBoxes();
   }
 
+  // ---------- グループ ----------
+  // 複数の要素をグループにまとめ、まとめて調整・AI に指示する。グループは data/groups.json にすぐ保存。
+  // 調整はグループのセレクタ（メンバーをカンマでつないだもの）に書き、tuner.css に dt-group のコメントで名前を残す
+  const GROUP_COLORS = ['#e8590c', '#2f9e44', '#9c36b5', '#1971c2', '#e03131', '#0c8599', '#f08c00'];
+  let groups = [];
+  let activeGroupId = null;
+  let groupAdding = false;
+  const groupSelector = g => g.members.join(', ');
+  const activeGroup = () => groups.find(g => g.id === activeGroupId) || null;
+  async function saveGroups() {
+    try {
+      const res = await fetch(API + '/__tuner/groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groups }) });
+      if (!res.ok) throw new Error(res.status);
+    } catch (e) { setStatus('グループの保存に失敗しました: ' + e.message, 'err'); }
+  }
+  // メンバーが変わるとセレクタ（調整の書き込み先）も変わるので、付けた調整を新しいセレクタへ移す
+  function moveRules(oldKey, newKey, name) {
+    if (oldKey === newKey) return;
+    for (const m of ['all', 'pc', 'sp']) {
+      const b = rules[m];
+      if (oldKey && b[oldKey]) {
+        const r = b[oldKey];
+        delete b[oldKey];
+        if (newKey) b[newKey] = { ...(b[newKey] || {}), ...r, __group: name };
+      }
+      for (const r of Object.values(b)) for (const a of r.__auto || []) if (a.src === oldKey) a.src = newKey;
+    }
+  }
+  function changeMembers(g, fn) {
+    const before = groupSelector(g);
+    fn(g.members);
+    moveRules(before, groupSelector(g), g.name);
+    applyLive(); saveGroups(); renderAll(); updateBoxes();
+  }
+  function toggleMember(el, sameKind) {
+    const g = activeGroup();
+    if (!g) return;
+    const hit = g.members.find(m => { try { return el.matches(m); } catch { return false; } });
+    changeMembers(g, list => {
+      if (hit) list.splice(list.indexOf(hit), 1);
+      else list.push(sameKind && classSelector(el) ? classSelector(el) : uniqueSelector(el));
+    });
+  }
+  function setGroupAdding(on) {
+    groupAdding = on;
+    if (on) { setSelecting(false); moving = false; }
+    hoverBox.style.display = 'none';
+    document.documentElement.style.cursor = on ? 'copy' : (selecting ? 'crosshair' : '');
+  }
+  function mediaSeg() {
+    return h('div', { class: 'opts' }, h('div', { class: 'seg' },
+      ...[['all', 'PC・SP共通'], ['pc', 'PCだけ'], ['sp', 'SPだけ']].map(([k, l]) =>
+        h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l))));
+  }
+  function renderGroups() {
+    main.append(h('p', { class: 'hint' }, '複数の要素をグループにまとめて、まとめて調整したり、AI にまとめて指示したりできます。'));
+    const name = h('input', { type: 'text', placeholder: '新しいグループの名前（例：見出しまわり）' });
+    const addGroup = () => {
+      const g = { id: Date.now().toString(36), name: name.value.trim() || `グループ${groups.length + 1}`,
+        color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
+      groups.push(g); activeGroupId = g.id; setGroupAdding(true); saveGroups(); renderAll(); updateBoxes();
+    };
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') addGroup(); });
+    main.append(h('div', { class: 'gadd' }, name, h('button', { class: 'btn', onclick: addGroup }, '＋ 追加')));
+    for (const g of groups) {
+      const on = g.id === activeGroupId;
+      main.append(h('div', { class: 'gcard' + (on ? ' on' : ''), style: `--gc:${g.color}` },
+        h('i', { class: 'gdot' }), h('b', { class: 'gtitle' }, g.name), h('span', { class: 'gcount' }, `${g.members.length}個`),
+        h('button', { class: 'btn', onclick: () => { activeGroupId = on ? null : g.id; setGroupAdding(false); renderAll(); updateBoxes(); } }, on ? '編集を終わる' : '編集'),
+        h('button', { class: 'gdel', title: 'グループを消す（付けた調整は残ります）', onclick: () => {
+          groups = groups.filter(x => x !== g);
+          if (on) { activeGroupId = null; setGroupAdding(false); }
+          for (const m of ['all', 'pc', 'sp']) { const r = rules[m][groupSelector(g)]; if (r) delete r.__group; }
+          saveGroups(); renderAll(); updateBoxes();
+        } }, '×')));
+    }
+    if (!groups.length) main.append(h('p', { class: 'hint' }, 'まだグループはありません。名前を入れて「＋ 追加」を押してください。'));
+    const g = activeGroup();
+    if (!g) return;
+    main.append(h('div', { class: 'gedit', style: `--gc:${g.color}` },
+      h('div', { class: 'ghead' }, h('i', { class: 'gdot' }), '編集中：', h('b', {}, g.name), `（${g.members.length}個）`),
+      h('button', { class: 'btn gpick' + (groupAdding ? ' on' : ''), onclick: () => { setGroupAdding(!groupAdding); renderAll(); } },
+        groupAdding ? '要素を追加・外す ON（Escで終了）' : '要素を追加・外す'),
+      h('div', { class: 'hint' }, 'ページ上の要素をクリックで追加、もう一度クリックで外します。Shift＋クリックで「同じ種類すべて」を追加。'),
+      ...g.members.map(m => h('div', { class: 'gmem' }, h('code', {}, m), h('span', { class: 'gcount' }, `${count(m)}個`),
+        h('button', { class: 'gdel', title: 'グループから外す', onclick: () => changeMembers(g, list => list.splice(list.indexOf(m), 1)) }, '×')))));
+    if (!g.members.length) return;
+    const ref = g.members.map(m => { try { return document.querySelector(m); } catch { return null; } }).find(Boolean);
+    if (!ref) { main.append(h('div', { class: 'warn' }, 'このページにはグループの要素が見つかりません。')); return; }
+    main.append(h('h4', { class: 'quick' }, 'グループをまとめて調整'));
+    main.append(mediaSeg());
+    renderControls(groupSelector(g), ref, { group: g, label: `グループ「${g.name}」（${g.members.length}個）` });
+  }
+
   // ---------- 依頼タブ ----------
   function renderRequests() {
     main.append(inspectTool());
@@ -873,7 +1041,7 @@
     for (const r of [...requests].reverse()) {
       main.append(h('div', { class: 'req' + (r.status === 'done' ? ' done' : '') },
         h('div', {}, h('span', { class: 'badge' }, r.status === 'done' ? '対応済み' : '未対応'), r.text),
-        h('div', { class: 'meta' }, `${r.author || ''}さん ・ ${new Date(r.at).toLocaleString()} ・ ${r.page} ${r.element || ''}`),
+        h('div', { class: 'meta' }, `${r.author || ''}さん ・ ${new Date(r.at).toLocaleString()} ・ ${r.page} ${r.group ? 'グループ「' + r.group + '」' : (r.element || '')}`),
         r.note ? h('div', { class: 'meta' }, 'AIのメモ: ' + r.note) : null));
     }
   }
@@ -885,8 +1053,27 @@
     const r = el.getBoundingClientRect();
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   }
+  function drawGroupBoxes() {
+    const wrap = $('.gboxes');
+    wrap.innerHTML = '';
+    const g = tab === 'group' ? activeGroup() : tab === 'element' ? scopeGroup() : null;
+    if (!g || collapsed) return;
+    let first = true;
+    for (const m of g.members) {
+      let els = [];
+      try { els = [...document.querySelectorAll(m)]; } catch {}
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height) continue;
+        const b = h('div', { class: 'gbox', style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--gc:${g.color}` });
+        if (first) { b.append(h('span', {}, g.name)); first = false; }
+        wrap.append(b);
+      }
+    }
+  }
   function updateBoxes() {
-    if (!selected || !document.contains(selected) || collapsed) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
+    drawGroupBoxes();
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
     selBox.querySelector('.tag').textContent = simple(selected);
     const r = selected.getBoundingClientRect();
@@ -904,15 +1091,46 @@
     if (!on) hoverBox.style.display = 'none';
     document.documentElement.style.cursor = on ? 'crosshair' : '';
   }
+  // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
+  let elDrag = null, suppressClick = false;
+  const canDrag = e => selecting && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || !canDrag(e)) return;
+    const { x, y } = parseTranslate(ruleFor(media, ctlSel).translate);
+    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel };
+  }, true);
   document.addEventListener('mousemove', e => {
-    if (!selecting || inPanel(e)) { hoverBox.style.display = 'none'; return; }
+    if (!elDrag) return;
+    const dx = e.clientX - elDrag.mx, dy = e.clientY - elDrag.my;
+    if (!elDrag.moved && Math.hypot(dx, dy) < 4) return;
+    elDrag.moved = true;
+    e.preventDefault(); e.stopPropagation();
+    hoverBox.style.display = 'none';
+    setTranslate(Math.round(elDrag.x + dx), Math.round(elDrag.y + dy), elDrag.sel);
+  }, true);
+  document.addEventListener('mouseup', () => {
+    if (!elDrag) return;
+    if (elDrag.moved) suppressClick = true;
+    elDrag = null;
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (elDrag) return;
+    if (selecting && !inPanel(e)) document.documentElement.style.cursor = canDrag(e) ? 'move' : 'crosshair';
+    if (!(selecting || groupAdding) || inPanel(e)) { hoverBox.style.display = 'none'; return; }
     const el = e.target;
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
-  const block = e => { if (selecting && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); } };
+  const block = e => { if ((selecting || groupAdding) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); } };
   document.addEventListener('mousedown', block, true);
   document.addEventListener('mouseup', block, true);
   document.addEventListener('click', e => {
+    if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }   // ドラッグの直後はクリックにしない
+    if (groupAdding && !inPanel(e)) {   // グループ編集中：クリックした要素を追加／外す
+      e.preventDefault(); e.stopPropagation();
+      const el = e.target;
+      if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) toggleMember(el, e.shiftKey);
+      return;
+    }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     const el = e.target;
@@ -923,7 +1141,8 @@
     renderAll(); updateBoxes();
   }, true);
   document.addEventListener('keydown', e => {
-    if (moving && selected && !collapsed) {
+    // 選択モード中に要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
+    if (selecting && tab === 'element' && selected && ctlSel && !collapsed) {
       const a = shadow.activeElement;
       const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -933,8 +1152,8 @@
         moveBy(d[0] * k, d[1] * k);
         return;
       }
-      if (e.key === 'Escape') { moving = false; renderAll(); return; }
     }
+    if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
     if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
@@ -998,7 +1217,7 @@
     try {
       const res = await fetch(API + '/__tuner/state');
       const s = await res.json();
-      config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || [];
+      config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || [];
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
       pageTokens = clone(tokenValues); savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
