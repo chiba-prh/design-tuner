@@ -284,6 +284,7 @@
     .mbox{position:fixed;outline:2px solid #1f6feb;background:rgba(31,111,235,.06)}
     .mbox span{position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .tool .inspect+.inspect{margin-left:-2px}
+    .inspect:disabled{opacity:.4;cursor:default}
     .rbox{position:fixed;outline:2px solid #8250df;background:rgba(130,80,223,.08);border-radius:2px}
     .rbox span{position:absolute;left:-2px;top:-20px;background:#8250df;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
@@ -619,6 +620,7 @@
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'Alt+C')),
       h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択'),
+      h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc でも外せます）', onclick: () => clearSelection() }, '選択解除'),
       h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Escでやめる' : selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
@@ -657,6 +659,14 @@
     else { multiSel = els; selected = els[0]; scope = 'multi'; }
     childTrail = []; media = mediaForWidth(); tab = 'element';
     setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
+    renderAll(); updateBoxes();
+  }
+  // 選択を外す（指示欄に入れた【…】の印は文章の一部なので残す）
+  function clearSelection() {
+    selected = null; multiSel = []; scope = 'one'; childTrail = [];
+    if (selecting) setSelecting(false);
+    if (rangeMode) { rangeMode = false; rangeStart = null; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = ''; $('.rangebox').style.display = 'none'; }
+    hoverBox.style.display = 'none';
     renderAll(); updateBoxes();
   }
   function toggleSelecting(on = !selecting) {
@@ -1816,6 +1826,10 @@
     if (e.key === 'Escape' && rangeMode) { rangeStart = null; setRangeMode(false); return; }
     if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
     if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
+    else if (e.key === 'Escape' && selected && !groupAdding && !rangeMode && !pickingForChat) {
+      const a = shadow.activeElement;
+      if (!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) clearSelection();   // 何のモードでもないときの Esc は選択解除
+    }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
