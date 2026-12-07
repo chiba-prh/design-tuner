@@ -38,8 +38,10 @@ function print(r, all) {
   console.log(`■ ${r.id}  [${STATUS[r.status] || r.status}]  ${r.page || ''}  ${r.group ? 'グループ「' + r.group + '」' : (r.element || '')}`);
   if (r.selector) console.log(`  対象セレクタ: ${r.selector}${r.media && r.media !== 'all' ? `（${r.media} だけ）` : ''}`);
   console.log(`  依頼（${r.author || ''}さん）: ${r.text}`);
+  const refLines = refs => (refs || []).forEach(x => console.log(`    ${x.mark} ${x.element} → ${x.selector}${x.now ? `（今：幅 ${x.now.width}・高さ ${x.now.height}・文字 ${x.now.fontSize}、画面幅 ${x.now.viewport}）` : ''}`));
+  refLines(r.refs);
   const msgs = all ? r.messages : r.messages.slice(-1);
-  for (const m of msgs) console.log(`  ${who(m)}: ${m.text}`);
+  for (const m of msgs) { console.log(`  ${who(m)}: ${m.text}`); refLines(m.refs); }
   if (!all && r.messages.length > 1) console.log(`  （やりとり ${r.messages.length}件。全部見るには show ${r.id}）`);
 }
 

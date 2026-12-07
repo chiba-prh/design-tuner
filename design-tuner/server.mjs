@@ -443,7 +443,7 @@ async function handleApi(req, res, pathname) {
     const item = list.find(r => r.id === body.id);
     if (!item) return send(res, 404, { error: 'request not found' });
     const at = new Date().toISOString();
-    item.messages.push({ at, from: 'designer', name: body.author || '', text });
+    item.messages.push({ at, from: 'designer', name: body.author || '', text, ...(Array.isArray(body.refs) && body.refs.length ? { refs: body.refs.slice(0, 20) } : {}) });
     if (item.status === 'done' || item.status === 'question') item.status = 'open';
     item.updatedAt = at;
     await writeJson(path.join(DATA_DIR, 'requests.json'), list);
@@ -459,7 +459,7 @@ async function handleApi(req, res, pathname) {
     const item = {
       id: Date.now().toString(36), at: new Date().toISOString(), status: 'open', messages: [],
       author: body.author || '', page: body.page || '', selector: body.selector || '',
-      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '', kind: body.kind || '',
+      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '', kind: body.kind || '', refs: Array.isArray(body.refs) ? body.refs.slice(0, 20) : [],
     };
     list.push(item);
     await writeJson(p, list);

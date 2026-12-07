@@ -203,6 +203,7 @@
   const shadow = hostEl.attachShadow({ mode: 'open' });
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
     <div class="gboxes"></div>
+    <div class="rboxes"></div>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
@@ -223,7 +224,8 @@
       <main></main>
       <footer>
         <div class="ask">
-          <div class="askto"></div>
+          <div class="askhead"><div class="askto"></div><button class="askpin" title="ページ上の要素をクリックすると、① ② と番号を付けて文章に入れます（何個でも）">＋ 要素を指す</button></div>
+          <div class="askrefs"></div>
           <textarea class="asktext" rows="7" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
           <div class="askrow"><span class="aistate"></span><button class="asksend" title="AI に送る">AI に送る</button></div>
         </div>
@@ -263,6 +265,16 @@
     .askto{font-size:10px;color:#57606a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .askto b{color:#1f2328}
     .askrow{display:flex;gap:6px;align-items:center;justify-content:space-between}
+    .askhead{display:flex;align-items:center;gap:6px}.askhead .askto{flex:1;min-width:0}
+    footer .askpin{padding:2px 8px;font-size:11px;border-color:#c8b6ff;color:#8250df;white-space:nowrap}
+    footer .askpin.on{background:#8250df;border-color:#8250df;color:#fff}
+    .askrefs{display:flex;flex-wrap:wrap;gap:4px}
+    .chip{display:inline-flex;align-items:center;gap:3px;background:#f3f0ff;border:1px solid #d8ccff;color:#5a32a3;border-radius:999px;padding:1px 4px 1px 8px;font-size:11px;max-width:100%}
+    .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    footer .chip button{border:0;background:transparent;padding:0 3px;color:#8250df;font-size:12px}
+    .rboxes{position:fixed;inset:0;pointer-events:none}
+    .rbox{position:fixed;outline:2px solid #8250df;background:rgba(130,80,223,.08);border-radius:2px}
+    .rbox span{position:absolute;left:-2px;top:-20px;background:#8250df;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
     .aistate{font-size:10px;color:#8250df;font-weight:700}
     .notice{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -597,7 +609,7 @@
       h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   function toggleSelecting(on = !selecting) {
-    if (on) setGroupAdding(false);
+    if (on) { setGroupAdding(false); if (pickingForChat) setPickingForChat(false); }
     setSelecting(on);
     renderAll();
   }
@@ -1224,6 +1236,79 @@
   }
   const fmt = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
+  // ---------- チャットで要素を指す（① ② …） ----------
+  const CIRC = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+  const circ = n => CIRC[n - 1] || `(${n})`;
+  let chatRefs = [];          // [{ n, selector, desc, el }]
+  let refSeq = 0;
+  let pickingForChat = false;
+  let chatTa = null;          // 番号を入れる先（下の指示欄 or スレッドの返信欄）
+  function setPickingForChat(on) {
+    pickingForChat = on;
+    if (on) { setSelecting(false); setGroupAdding(false); }
+    $('.askpin').classList.toggle('on', on);
+    $('.askpin').textContent = on ? '指すのをやめる（Esc）' : '＋ 要素を指す';
+    document.documentElement.style.cursor = on ? 'crosshair' : '';
+    if (!on) hoverBox.style.display = 'none';
+  }
+  function insertAtCaret(ta, text) {
+    const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? ta.value.length;
+    ta.value = ta.value.slice(0, a) + text + ta.value.slice(b);
+    ta.selectionStart = ta.selectionEnd = a + text.length;
+    ta.dispatchEvent(new Event('input'));
+  }
+  function addChatRef(el, sameKind) {
+    const selector = sameKind && classSelector(el) ? classSelector(el) : uniqueSelector(el);
+    const n = ++refSeq;
+    const ref = { n, selector, desc: describe(el) + (sameKind && classSelector(el) ? `（同じ種類すべて ${count(selector)}個）` : ''), el };
+    chatRefs.push(ref);
+    // 入れる先：最後にカーソルがあった欄（画面が作り直されていたら、開いているスレッドの欄 → 下の指示欄）
+    const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
+    insertAtCaret(target, `[${circ(n)}${ref.desc}]`);
+    renderChatRefs(); updateBoxes();
+  }
+  function renderChatRefs() {
+    const box = $('.askrefs');
+    box.innerHTML = '';
+    for (const r of chatRefs) box.append(h('span', { class: 'chip', title: r.selector },
+      h('span', {}, `${circ(r.n)} ${r.desc}`),
+      h('button', { title: '外す', onclick: () => { chatRefs = chatRefs.filter(x => x !== r); renderChatRefs(); updateBoxes(); } }, '×')));
+    updateAskTo();
+  }
+  function drawRefBoxes() {
+    const wrap = $('.rboxes');
+    wrap.innerHTML = '';
+    if (collapsed) return;
+    for (const r of chatRefs) {
+      if (!r.el || !document.contains(r.el)) continue;
+      const b = r.el.getBoundingClientRect();
+      if (!b.width && !b.height) continue;
+      wrap.append(h('div', { class: 'rbox', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` }, h('span', {}, circ(r.n))));
+    }
+  }
+  // 送るときに AI へ渡す中身（今の大きさなども添える）
+  function refsPayload() {
+    return chatRefs.map(r => {
+      const el = r.el && document.contains(r.el) ? r.el : null;
+      const cs = el && getComputedStyle(el), b = el && el.getBoundingClientRect();
+      return { n: r.n, mark: circ(r.n), selector: r.selector, element: r.desc,
+        now: el ? { width: Math.round(b.width) + 'px', height: Math.round(b.height) + 'px', fontSize: cs.fontSize, viewport: window.innerWidth + 'px' } : null };
+    });
+  }
+  function takeRefs(text) {
+    const refs = refsPayload();
+    let extra = '';
+    for (const r of refs) { const n = unsavedNote(r.selector); if (n) { extra += n; handOff(r.selector); } }
+    chatRefs = []; refSeq = 0; renderChatRefs(); updateBoxes();
+    return { refs, text: text + extra };
+  }
+  {
+    const pin = $('.askpin');
+    pin.onclick = () => { if (!pickingForChat) chatTa = chatTa || $('.asktext'); setPickingForChat(!pickingForChat); };
+    // 番号を入れる先は、最後にカーソルがあった欄
+    shadow.addEventListener('focusin', e => { if (e.target.tagName === 'TEXTAREA') chatTa = e.target; });
+  }
+
   // 今の画面に合わせた「指示の対象」（要素／グループ／ページ全体）
   function askTarget() {
     if (tab === 'group' && activeGroup() && activeGroup().members.length) {
@@ -1240,6 +1325,7 @@
   function updateAskTo() {
     const t = openReq && tab === 'requests' ? null : askTarget();
     $('.askto').innerHTML = '';
+    if (chatRefs.length) { $('.askto').append(h('span', {}, '指している要素：')); return; }
     $('.askto').append(t ? h('span', {}, '対象：', h('b', {}, t.label)) : h('span', {}, '開いている依頼の続きは、上の欄に書いてください'));
   }
   // 指示を送るとき、その要素（グループ）の「パネルで変えたけれど未保存の値」を添える（AI からは保存した値しか見えないため）
@@ -1271,9 +1357,11 @@
     if (!requireAuthor()) return null;
     const note = t.kind ? '' : unsavedNote(t.selector);
     if (note) { text = text + note; handOff(t.selector); }
+    let refs = [];
+    if (!t.kind && chatRefs.length) ({ refs, text } = takeRefs(text));
     try {
       const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text,
+        author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text, refs,
       }) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error);
@@ -1299,7 +1387,8 @@
   function bubble(m) {
     return h('div', { class: 'bub ' + (m.from === 'ai' ? 'ai' : 'me') },
       h('div', { class: 'who' }, m.from === 'ai' ? 'AI' : `${m.name || ''}さん`, '　', fmt(m.at)),
-      h('div', {}, m.text));
+      h('div', {}, m.text),
+      (m.refs || []).length ? h('div', { class: 'meta' }, '指した要素：' + m.refs.map(r => `${r.mark}${r.element}`).join('　')) : null);
   }
   function showTarget(r) {
     const first = String(r.selector || '').split(',')[0].trim();
@@ -1321,7 +1410,7 @@
       h('span', { class: 'meta' }, r.group ? `グループ「${r.group}」` : (r.element || '')),
       r.selector ? h('button', { class: 'btn small', onclick: () => showTarget(r) }, 'この要素を見る') : null));
     const box = h('div', { class: 'thread' });
-    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at }));
+    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at, refs: r.refs }));
     for (const m of r.messages || []) box.append(bubble(m));
     const wl = workingLine(viewStatus(r));
     if (wl) box.append(wl);
@@ -1334,9 +1423,11 @@
       if (!text || !requireAuthor()) return;
       const note = unsavedNote(r.selector);
       if (note) { text += note; handOff(r.selector); }
+      let refs = [];
+      if (chatRefs.length) ({ refs, text } = takeRefs(text));
       try {
         const res = await fetch(API + '/__tuner/message', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim() }) });
+          body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim(), refs }) });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error);
         Object.assign(r, j.item);
@@ -1455,6 +1546,7 @@
   }
   function updateBoxes() {
     drawGroupBoxes();
+    drawRefBoxes();
     if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
     selBox.querySelector('.tag').textContent = describe(selected);
@@ -1504,18 +1596,24 @@
       document.documentElement.style.cursor = over ? 'move' : (selecting ? 'crosshair' : (groupAdding ? 'copy' : ''));
       if (!selecting && !groupAdding) { if (over) place(selected, hoverBox); else hoverBox.style.display = 'none'; }
     }
-    if (!(selecting || groupAdding) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
+    if (!(selecting || groupAdding || pickingForChat) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
     const el = e.target;
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
   const block = e => {
     if (editing && editing.el.contains(e.target)) return;
-    if ((selecting || groupAdding) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); }
+    if ((selecting || groupAdding || pickingForChat) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); }
   };
   document.addEventListener('mousedown', block, true);
   document.addEventListener('mouseup', block, true);
   document.addEventListener('click', e => {
     if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }   // ドラッグの直後はクリックにしない
+    if (pickingForChat && !inPanel(e)) {   // チャットで要素を指す：クリックした要素に番号を付けて文章に入れる（Shift＋クリックで同じ種類すべて）
+      e.preventDefault(); e.stopPropagation();
+      const el = e.target;
+      if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) addChatRef(el, e.shiftKey);
+      return;
+    }
     if (groupAdding && !inPanel(e)) {   // グループ編集中：クリックした要素を追加／外す
       e.preventDefault(); e.stopPropagation();
       const el = e.target;
@@ -1551,6 +1649,7 @@
         return;
       }
     }
+    if (e.key === 'Escape' && pickingForChat) { setPickingForChat(false); return; }
     if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
     if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
