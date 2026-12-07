@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
@@ -54,6 +54,11 @@ async function loadConfig() {
 }
 async function loadFonts() {
   try { return JSON.parse(await fsp.readFile(path.join(TOOL_DIR, 'fonts.json'), 'utf8')); } catch { return []; }
+}
+async function fileMtimes(...files) {
+  const out = [];
+  for (const f of files) { try { out.push((await fsp.stat(f)).mtimeMs); } catch { out.push(0); } }
+  return out.join(',');
 }
 async function readText(p) { try { return await fsp.readFile(p, 'utf8'); } catch { return null; } }
 async function readJson(p, fallback) { try { return JSON.parse(await fsp.readFile(p, 'utf8')); } catch { return fallback; } }
@@ -256,6 +261,62 @@ function buildOverridesFile(rules, bp, fonts, tokenTexts, skip) {
   ].filter((l, i) => i > 0 || l).join('\n');
 }
 
+// ---------- AI の動かし方（config.json の "autoAI"） ----------
+// "monitor"（標準）… 作業中の Claude Code が `node design-tuner/req.mjs watch` を Monitor で見張り、届いたらすぐ処理する。
+//                     見張りは data/watch.json に5秒ごとに生存を書くので、パネルに「待機中／未接続」を出せる。
+// "claude"        … 依頼が届いたら、このサーバーが Claude Code を裏で起動して処理させる（見張る Claude がいない時用）。
+//                     許可するのはファイルの読み書きと、依頼に返事を書くコマンド（req.mjs）だけ。
+// "off"           … 自動では動かない（人が「design-tuner の依頼を処理して」と頼む）。
+const AI_PROMPT = [
+  'design-tuner の依頼を処理して。design-tuner/AI.md の「4. 依頼の処理」に従うこと。',
+  '依頼ごとに、作業の前に node design-tuner/req.mjs start <id> で「修正中」にし、終わったら reply <id> "…" --done、確認したいことがあれば --question。',
+  'デザイナーさんへの返事は1〜2文の短文で、専門用語・ファイル名・セレクタは出さない。',
+  'design-tuner/data/texts.json の反映待ちの文章もあれば反映して status を done にする。最後の報告は1行でよい。',
+].join('\n');
+const ai = { running: false, again: false, timer: null, lastEnd: null, lastCode: null, error: '' };
+async function aiMode() { const c = await loadConfig(); return ['claude', 'off'].includes(c.autoAI) ? c.autoAI : 'monitor'; }
+async function watching() {
+  const b = await readJson(path.join(DATA_DIR, 'watch.json'), null);
+  return !!(b && Date.now() - b.at < 15000);
+}
+async function pendingCount() {
+  const reqs = (await readRequests()).filter(r => r.status === 'open' || r.status === 'doing').length;
+  const txts = (await readJson(path.join(DATA_DIR, 'texts.json'), [])).filter(t => t.status === 'open').length;
+  return reqs + txts;
+}
+function scheduleAI() { clearTimeout(ai.timer); ai.timer = setTimeout(runAI, 2500); }
+async function runAI() {
+  if ((await aiMode()) !== 'claude') return;
+  if (ai.running) { ai.again = true; return; }
+  const n = await pendingCount();
+  if (!n) return;
+  ai.running = true; ai.again = false; ai.error = '';
+  await fsp.mkdir(DATA_DIR, { recursive: true });
+  const log = fs.createWriteStream(path.join(DATA_DIR, 'ai-runs.log'), { flags: 'a' });
+  log.write(`\n===== ${new Date().toISOString()} 開始（対応待ち ${n}件）\n`);
+  console.log(`[AI] Claude Code で依頼を処理します（${n}件）`);
+  const args = ['-p', '--permission-mode', 'acceptEdits',
+    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node design-tuner/req.mjs:*)'];
+  const done = code => {
+    if (!ai.running) return;
+    clearTimeout(killer);
+    log.write(`\n===== 終了（${code}）\n`); log.end();
+    console.log(`[AI] 終了（${code}）`);
+    ai.running = false; ai.lastEnd = new Date().toISOString(); ai.lastCode = code;
+    if (ai.again) scheduleAI();
+  };
+  let child;
+  try {
+    child = spawn(process.env.DESIGN_TUNER_CLAUDE || 'claude', args, { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  } catch (e) { ai.error = e.message; done('起動できません'); return; }
+  const killer = setTimeout(() => { log.write('\n（15分を超えたので止めました）\n'); child.kill(); }, 15 * 60 * 1000);
+  child.on('error', e => { ai.error = `Claude Code を起動できません（${e.message}）`; console.log('[AI] ' + ai.error); done('error'); });
+  child.stdout.on('data', d => log.write(d));
+  child.stderr.on('data', d => log.write(d));
+  child.on('close', code => done(code));
+  child.stdin.end(AI_PROMPT);
+}
+
 // ---------- HTTP ----------
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.writeHead(status, {
@@ -291,12 +352,17 @@ async function handleApi(req, res, pathname) {
       tokens: tokensCss ? parseTokens(tokensCss) : [],
       rules: parseOverrides(overridesCss),
       requests: await readRequests(),
+      ai: { mode: await aiMode() },
+      mtimes: await fileMtimes(tokensPath, overridesPath),
       groups: await readJson(path.join(DATA_DIR, 'groups.json'), []),
       texts: await readJson(path.join(DATA_DIR, 'texts.json'), []),
     });
   }
   if (pathname === '/__tuner/save' && req.method === 'POST') {
     const body = await readBody(req);
+    if (body.mtimes && !body.force && body.mtimes !== await fileMtimes(tokensPath, overridesPath)) {
+      return send(res, 409, { error: 'changed', message: 'AI などがファイルを更新しました' });
+    }
     let tokensCss = await readText(tokensPath);
     if (body.tokens && Object.keys(body.tokens).length) {
       await backup(tokensPath);
@@ -316,7 +382,7 @@ async function handleApi(req, res, pathname) {
       await writeJson(logPath, log);
     }
     console.log(`[保存] ${body.author || '（名前なし）'}さん: ${body.changes?.length || 0} 件の変更`);
-    return send(res, 200, { ok: true });
+    return send(res, 200, { ok: true, mtimes: await fileMtimes(tokensPath, overridesPath) });
   }
   // 文章の書き換え：元の HTML の中に元の文章（innerHTML）が1か所だけあれば直接書き換える。無ければ texts.json に記録（AI が反映）
   if (pathname === '/__tuner/text' && req.method === 'POST') {
@@ -348,6 +414,7 @@ async function handleApi(req, res, pathname) {
     await writeJson(tp, list);
     await log(false);
     console.log(`[文章] ${b.author || ''}さん: AI の反映待ちとして記録（${page}）`);
+    scheduleAI();
     return send(res, 200, { applied: false, item });
   }
   if (pathname === '/__tuner/groups' && req.method === 'POST') {
@@ -355,6 +422,12 @@ async function handleApi(req, res, pathname) {
     if (!Array.isArray(body.groups)) return send(res, 400, { error: 'groups must be an array' });
     await writeJson(path.join(DATA_DIR, 'groups.json'), body.groups);
     return send(res, 200, { ok: true });
+  }
+  if (pathname === '/__tuner/ai' && req.method === 'GET') {
+    const reqs = await readRequests();
+    return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing'),
+      running: ai.running, lastEnd: ai.lastEnd, lastCode: ai.lastCode, error: ai.error,
+      mtimes: await fileMtimes(tokensPath, overridesPath) });
   }
   if (pathname === '/__tuner/requests' && req.method === 'GET') {
     return send(res, 200, await readRequests());
@@ -373,6 +446,7 @@ async function handleApi(req, res, pathname) {
     item.updatedAt = at;
     await writeJson(path.join(DATA_DIR, 'requests.json'), list);
     console.log(`[AIへの依頼・続き] ${body.author || ''}さん: ${text}`);
+    scheduleAI();
     return send(res, 200, { ok: true, item });
   }
   if (pathname === '/__tuner/request' && req.method === 'POST') {
@@ -388,6 +462,7 @@ async function handleApi(req, res, pathname) {
     list.push(item);
     await writeJson(p, list);
     console.log(`[AIへの依頼] ${item.author}さん: ${item.text}`);
+    scheduleAI();
     return send(res, 200, { ok: true, item });
   }
   return send(res, 404, { error: 'not found' });

@@ -21,7 +21,8 @@
   let lastPush = 0;
   let selected = null;        // 選択中の要素
   let scope = 'one';          // one | class
-  let media = 'all';          // all | sp | pc
+  let media = 'all';          // all | sp | pc（要素を選ぶたびに今の画面幅に合わせる）
+  const mediaForWidth = () => window.innerWidth >= (+config.breakpoint || 768) ? 'pc' : 'sp';
   let selecting = false;
   let tab = 'tokens';
   let side = localStorage.getItem(LS + 'side') || 'left';
@@ -221,10 +222,8 @@
       <footer>
         <div class="ask">
           <div class="askto"></div>
-          <div class="askrow">
-            <textarea class="asktext" rows="1" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
-            <button class="asksend" title="AI に送る">送る</button>
-          </div>
+          <textarea class="asktext" rows="7" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
+          <div class="askrow"><span class="aistate"></span><button class="asksend" title="AI に送る">AI に送る</button></div>
         </div>
         <input class="author" placeholder="お名前（保存の記録用）">
         <div class="row">
@@ -260,8 +259,10 @@
     .ask{display:flex;flex-direction:column;gap:3px;padding-bottom:6px;border-bottom:1px dashed #d0d7de}
     .askto{font-size:10px;color:#57606a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .askto b{color:#1f2328}
-    .askrow{display:flex;gap:6px;align-items:flex-end}
-    .asktext{flex:1;min-height:30px;max-height:110px;resize:none;line-height:1.4}
+    .askrow{display:flex;gap:6px;align-items:center;justify-content:space-between}
+    .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
+    .aistate{font-size:10px;color:#8250df;font-weight:700}
+    .notice{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
     footer .asksend{background:#8250df;border-color:#8250df;color:#fff;font-weight:700}
     footer .asksend:hover{background:#6f42c1}
     button{font:inherit}
@@ -1053,7 +1054,7 @@
       const on = g.id === activeGroupId;
       main.append(h('div', { class: 'gcard' + (on ? ' on' : ''), style: `--gc:${g.color}` },
         h('i', { class: 'gdot' }), h('b', { class: 'gtitle' }, g.name), h('span', { class: 'gcount' }, `${g.members.length}個`),
-        h('button', { class: 'btn', onclick: () => { activeGroupId = on ? null : g.id; setGroupAdding(false); renderAll(); updateBoxes(); } }, on ? '編集を終わる' : '編集'),
+        h('button', { class: 'btn', onclick: () => { activeGroupId = on ? null : g.id; media = mediaForWidth(); setGroupAdding(false); renderAll(); updateBoxes(); } }, on ? '編集を終わる' : '編集'),
         h('button', { class: 'gdel', title: 'グループを消す（付けた調整は残ります）', onclick: () => {
           groups = groups.filter(x => x !== g);
           if (on) { activeGroupId = null; setGroupAdding(false); }
@@ -1130,7 +1131,7 @@
       if (j.applied) setStatus('文章を HTML に書き込みました。', 'ok');
       else {
         texts.push(j.item);
-        setStatus('文章の書き換えを記録しました（HTML の作りが複雑なため、AI が反映します）。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+        setStatus(aiAuto ? '文章の書き換えを記録しました（HTML の作りが複雑なため、AI が反映します）。' : '文章の書き換えを記録しました（HTML の作りが複雑なため、AI が反映します）。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
       }
     } catch (e) { setStatus('文章の保存に失敗しました: ' + e.message, 'err'); }
     updateBoxes();
@@ -1197,20 +1198,18 @@
       const j = await res.json();
       if (!res.ok) throw new Error(j.error);
       requests.push(j.item);
-      setStatus('AI への指示を記録しました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+      setStatus(aiAuto ? 'AI に送りました。AI が作業を始めます（終わると「完了」になります）。' : 'AI への指示を記録しました。AI が見張っていないため、Claude Code に「編集モード起動して」か「design-tuner の依頼を処理して」と伝えてください。', 'ok');
       return j.item;
     } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); return null; }
   }
   {
     const ta = $('.asktext');
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 110) + 'px'; };
     const send = async () => {
       const item = await postRequest(askTarget(), ta.value);
       if (!item) return;
-      ta.value = ''; grow();
+      ta.value = '';
       if (tab === 'requests') renderAll();
     };
-    ta.addEventListener('input', grow);
     ta.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
     });
@@ -1259,7 +1258,7 @@
         if (!res.ok) throw new Error(j.error);
         Object.assign(r, j.item);
         drafts[r.id] = '';
-        setStatus('続きを送りました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+        setStatus(aiAuto ? '続きを送りました。AI が作業を始めます。' : '続きを送りました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
         renderAll();
       } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); }
     };
@@ -1294,10 +1293,42 @@
   }
   // AI の返事・状態の変化を拾うため、5秒ごとに読み直す（書いている途中は画面を作り直さない）
   let lastReqJson = '';
+  let aiAuto = false, loadedMtimes = '';
+  function showReloadNotice(msg) {
+    const st = $('.status');
+    st.className = 'status ok notice';
+    st.innerHTML = '';
+    st.append(h('span', {}, msg), h('button', { class: 'btn small', onclick: () => {
+      if (isDirty()) { setStatus('保存していない調整があります。保存するか「元に戻す」で戻してから再読み込みしてください。', 'err'); return; }
+      location.reload();
+    } }, '再読み込み'));
+  }
+  async function pollAI() {
+    try {
+      const a = await (await fetch(API + '/__tuner/ai')).json();
+      aiAuto = a.mode === 'claude' || (a.mode === 'monitor' && a.watching);
+      const st = $('.aistate');
+      st.title = '';
+      if (a.error) st.textContent = `⚠ ${a.error}`;
+      else if (a.working) st.textContent = '● AI 作業中…';
+      else if (a.mode === 'monitor') {
+        st.textContent = a.watching ? 'AI：Claude Code が待機中' : '⚠ AI 未接続';
+        if (!a.watching) st.title = 'Claude Code に「編集モード起動して」と頼むと、AI が見張りを始めて、送った指示にすぐ対応します。';
+      } else st.textContent = a.mode === 'claude' ? 'AI：自動で対応' : 'AI：手動';
+      if (loadedMtimes && a.mtimes !== loadedMtimes && !a.working && !fileNoticeShown) {
+        fileNoticeShown = true;
+        showReloadNotice('AI がファイルを更新しました。再読み込みすると反映されます。');
+      }
+    } catch {}
+  }
+  let fileNoticeShown = false;
   async function pollRequests() {
     if (collapsed) return;
+    pollAI();
     try {
       const list = await (await fetch(API + '/__tuner/requests')).json();
+      const nowDone = list.filter(r => r.status === 'done' && (requests.find(x => x.id === r.id) || {}).status !== 'done');
+      if (lastReqJson && nowDone.length) showReloadNotice(`AI の作業が終わりました（${nowDone.length}件）。再読み込みすると反映されます。`);
       const js = JSON.stringify(list);
       if (js === lastReqJson) return;
       lastReqJson = js; requests = list;
@@ -1408,6 +1439,7 @@
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     beforeClick = selected;
     selected = el; scope = 'one'; childTrail = [];
+    media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
     hoverBox.style.display = 'none';
     tab = 'element';
     renderAll(); updateBoxes();
@@ -1495,10 +1527,16 @@
     setStatus('保存中…');
     try {
       const res = await fetch(API + '/__tuner/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        author: authorInput.value.trim(), page: location.pathname, tokens: changedTokens, rules, changes: diffChanges(),
+        author: authorInput.value.trim(), page: location.pathname, tokens: changedTokens, rules, changes: diffChanges(), mtimes: loadedMtimes,
       }) });
       const j = await res.json();
+      if (res.status === 409) {
+        showReloadNotice('AI がファイルを更新したため、保存を止めました（上書きしないため）。再読み込みしてから、もう一度調整してください。');
+        updateFooter();
+        return;
+      }
       if (!res.ok) throw new Error(j.error || res.status);
+      if (j.mtimes) loadedMtimes = j.mtimes;
       const moves = movedSinceSave();
       savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
       setStatus(`保存しました（${new Date().toLocaleTimeString()}）→ ${config.tokens} / ${config.overrides}`, 'ok');
@@ -1519,9 +1557,12 @@
       const s = await res.json();
       config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || []; texts = s.texts || [];
       lastReqJson = JSON.stringify(requests); updateReqBadge();
+      aiAuto = (s.ai || {}).mode === 'claude'; loadedMtimes = s.mtimes || '';
+      pollAI();
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
       pageTokens = clone(tokenValues); savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
+      media = mediaForWidth();
       disableFileOverrides();
       applyPendingTexts();
       applyLive();
