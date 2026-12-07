@@ -220,6 +220,8 @@
         <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
       </header>
+      <div class="rs" data-e="l" title="ドラッグで幅を変える（ダブルクリックで元の幅）"></div><div class="rs" data-e="r" title="ドラッグで幅を変える（ダブルクリックで元の幅）"></div>
+      <div class="rs" data-e="b" title="ドラッグで高さを変える"></div><div class="rs" data-e="bl"></div><div class="rs" data-e="br"></div>
       <nav>
         <button data-tab="tokens">全体</button>
         <button data-tab="element">要素</button>
@@ -257,6 +259,13 @@
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
+    .rs{position:absolute;z-index:5;touch-action:none}
+    .rs[data-e=l]{left:0;top:0;bottom:0;width:6px;cursor:ew-resize}.rs[data-e=r]{right:0;top:0;bottom:0;width:6px;cursor:ew-resize}
+    .rs[data-e=b]{left:0;right:0;bottom:0;height:6px;cursor:ns-resize}
+    .rs[data-e=bl]{left:0;bottom:0;width:14px;height:14px;cursor:nesw-resize}.rs[data-e=br]{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+    .rs:hover,.panel.resizing .rs.on{background:rgba(31,111,235,.18)}
+    .panel.docked.right .rs:not([data-e=l]),.panel.docked.left .rs:not([data-e=r]){display:none}
+    .panel.resizing{user-select:none}
     .panel.dragging{opacity:.92;box-shadow:0 16px 40px rgba(0,0,0,.28)}
     header b{font-size:13px}.width{margin-left:auto;color:#57606a;font-size:11px}
     .icon{border:0;background:transparent;cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px;color:#57606a}
@@ -324,6 +333,8 @@
     .boxctl .cap{font-size:10px;color:#8c959f}
     .boxctl.margin{background:#fff4e5}.boxctl.padding{background:#ecfdf3}
     .boxctl .chg{border-color:#1f6feb;color:#1f6feb;font-weight:700}
+    .boxctl input.lk{outline:2px solid #8250df;outline-offset:0;background:#f3f0ff}
+    .boxctl .cap{cursor:pointer;user-select:none}
     .seg{display:flex;border:1px solid #d0d7de;border-radius:6px;overflow:hidden}
     .seg button{flex:1;border:0;background:#fff;padding:5px 4px;cursor:pointer;font-size:11px;color:#57606a}
     .seg button+button{border-left:1px solid #d0d7de}
@@ -438,12 +449,18 @@
   const main = $('main');
   // ドラッグで動かした位置（無ければ左右の端に寄せる）
   let pos = (() => { try { return JSON.parse(localStorage.getItem(LS + 'pos') || 'null'); } catch { return null; } })();
+  // パネルの幅（端をドラッグで変える。ドラッグで動かしたときは高さも）
+  const W0 = 340, WMIN = 280;
+  let pw = +localStorage.getItem(LS + 'w') || W0;
+  const clampW = w => Math.round(Math.min(Math.max(w, WMIN), Math.max(WMIN, window.innerWidth - 20)));
   function placePanel() {
+    panel.style.width = clampW(pw) + 'px';
+    panel.classList.toggle('docked', !pos);
     if (!pos) {
       Object.assign(panel.style, { left: '', right: '', top: '', bottom: '', height: '' });
       return;
     }
-    const w = panel.offsetWidth || 340;
+    const w = clampW(pw);
     const hMax = window.innerHeight - 20;
     const height = Math.min(pos.h || hMax, hMax);
     const x = Math.min(Math.max(pos.x, 0), window.innerWidth - w);
@@ -476,6 +493,35 @@
     head.addEventListener('pointercancel', end);
     head.addEventListener('dblclick', e => { if (e.target.closest('button')) return; pos = null; localStorage.removeItem(LS + 'pos'); placePanel(); });
     window.addEventListener('resize', () => placePanel());
+  }
+  for (const rs of shadow.querySelectorAll('.rs')) {
+    const e0 = rs.dataset.e;
+    let st = null;
+    rs.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const r = panel.getBoundingClientRect();
+      st = { mx: e.clientX, my: e.clientY, x: r.left, y: r.top, w: r.width, h: r.height };
+      rs.setPointerCapture(e.pointerId);
+      rs.classList.add('on'); panel.classList.add('resizing');
+      e.preventDefault(); e.stopPropagation();
+    });
+    rs.addEventListener('pointermove', e => {
+      if (!st) return;
+      const dx = e.clientX - st.mx, dy = e.clientY - st.my;
+      if (e0.includes('l')) { pw = clampW(st.w - dx); if (pos) pos.x = st.x + st.w - pw; }
+      if (e0.includes('r')) pw = clampW(st.w + dx);
+      if (e0.includes('b')) { if (!pos) pos = { x: st.x, y: st.y }; pos.h = Math.max(200, st.h + dy); }
+      placePanel();
+    });
+    const end = () => {
+      if (!st) return;
+      st = null; rs.classList.remove('on'); panel.classList.remove('resizing');
+      localStorage.setItem(LS + 'w', String(pw));
+      if (pos) localStorage.setItem(LS + 'pos', JSON.stringify(pos));
+    };
+    rs.addEventListener('pointerup', end);
+    rs.addEventListener('pointercancel', end);
+    rs.addEventListener('dblclick', () => { pw = W0; localStorage.removeItem(LS + 'w'); placePanel(); });
   }
   function layout() {
     panel.classList.toggle('right', side === 'right');
@@ -623,7 +669,7 @@
       h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択'),
       h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc でも外せます）', onclick: () => clearSelection() }, '選択解除'),
-      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Escでやめる' : selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
+      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
     '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" stroke-dasharray="2.5 2"/><rect x="5" y="5" width="6" height="6" fill="currentColor" stroke="none" opacity=".35"/></svg>';
@@ -1085,14 +1131,35 @@
 
   }
 
+  // 余白の上下左右を Alt＋クリックで同時選択（同じ値を一度に入れる）。描き直しても残るよう、要素とプロパティごとに覚える
+  let boxLink = { key: '', sides: new Set() };
   function boxControl(p, sel) {
     const wrap = h('div', {});
     const box = h('div', { class: 'boxctl ' + p.prop });
+    const key = p.prop + '|' + sel + '|' + media;
+    if (boxLink.key !== key) boxLink = { key, sides: new Set() };
+    const inputs = {};
+    const paint = () => { for (const [s, el] of Object.entries(inputs)) el.classList.toggle('lk', boxLink.sides.has(s)); };
     const cell = s => {
       const prop = `${p.prop}-${s}`;
       const { v, set } = getVal(prop, sel);
-      const i = h('input', { type: 'text', value: v, title: prop, class: set ? 'chg' : '' });
-      const commit = () => { setProp(prop, i.value.trim(), sel); i.classList.toggle('chg', i.value.trim() !== ''); };
+      const i = h('input', { type: 'text', value: v, title: `${prop}（Alt＋クリックで複数を同時に選んで同じ値に）`, class: set ? 'chg' : '' });
+      inputs[s] = i;
+      i.addEventListener('mousedown', e => {
+        if (e.altKey) {   // Alt＋クリック：同時選択に足す／外す（今の欄も一緒に入れる）
+          e.preventDefault();
+          const cur = shadow.activeElement && Object.entries(inputs).find(([, el]) => el === shadow.activeElement);
+          if (cur && !boxLink.sides.size) boxLink.sides.add(cur[0]);
+          if (boxLink.sides.has(s)) boxLink.sides.delete(s); else boxLink.sides.add(s);
+          paint(); i.focus(); i.select();
+        } else if (!boxLink.sides.has(s)) { boxLink.sides.clear(); paint(); }   // 普通のクリックで別の欄に移ったら解除
+      });
+      const commit = () => {
+        const val = i.value.trim();
+        const sides = boxLink.sides.has(s) ? [...boxLink.sides] : [s];
+        if (sides.length > 1) { for (const t of sides) if (t !== s) { setProp(`${p.prop}-${t}`, val, sel); inputs[t].value = val; inputs[t].classList.toggle('chg', val !== ''); } }
+        setProp(prop, val, sel); i.classList.toggle('chg', val !== '');
+      };
       i.addEventListener('change', commit);
       i.addEventListener('keydown', e => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -1105,10 +1172,17 @@
       i.addEventListener('dblclick', () => { setProp(prop, '', sel); renderAll(); });
       return i;
     };
-    const lab = h('div', { class: 'cap' }, p.prop);
+    const lab = h('div', { class: 'cap', title: 'クリックで上下左右をまとめて選ぶ／もう一度で解除' }, p.prop);
     box.append(h('span'), cell('top'), h('span'), cell('left'), lab, cell('right'), h('span'), cell('bottom'), h('span'));
+    lab.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const all = boxLink.sides.size === 4;
+      boxLink.sides = new Set(all ? [] : ['top', 'right', 'bottom', 'left']);
+      paint(); if (!all) { inputs.top.focus(); inputs.top.select(); }
+    });
+    paint();
     wrap.append(h('div', { class: 'lab', style: 'margin:2px 0 4px' }, p.label), box,
-      h('div', { class: 'hint', style: 'font-size:10px' }, '↑↓キーで1px、Shift+↑↓で10px。ダブルクリックで調整を消す。'));
+      h('div', { class: 'hint', style: 'font-size:10px' }, '↑↓キーで1px、Shift+↑↓で10px。Alt＋クリックで複数の欄を同時に選んで同じ値に（真ん中の文字で上下左右すべて）。ダブルクリックで調整を消す。'));
     return wrap;
   }
 
@@ -1847,7 +1921,7 @@
     beforeClick = selected;
     selected = el; scope = 'one'; childTrail = []; multiSel = [];
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
-    setSelecting(false);       // 選んだら選択モードは終わり（DevTools と同じ）。選んだ要素はドラッグ・矢印キー・ダブルクリックで扱える
+    // 選んでも選択モードは続ける（続けて別の要素を選び直せる）。終えるのは「選択モード」ボタン／Alt+C／Esc
     hoverBox.style.display = 'none';
     tab = openReq && tab === 'requests' ? tab : 'element';
     const wasComposing = composing();
