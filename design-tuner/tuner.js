@@ -699,6 +699,24 @@
     // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
     const r = rules[media][sel];
     if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
+    // 文字の一部（span など display:inline）は translate が効かないので、動かすときだけ inline-block にする（自動で付けた印を残す）
+    const mark = rr => (rr && rr.__auto || []).find(a => a.src === sel && a.props.includes('display') && a.kind === 'move');
+    if (r && r.translate) {
+      if (!mark(r) && r.display == null && ctlEl && getComputedStyle(ctlEl).display === 'inline') {
+        r.display = 'inline-block';
+        (r.__auto = r.__auto || []).push({ src: sel, props: ['display'], kind: 'move', note: `${describe(ctlEl)} を動かすため inline-block にする（文字の一部は translate が効かないため）` });
+        applyLive();
+      }
+    } else {
+      const rr = rules[media][sel];
+      const m = mark(rr);
+      if (m) {
+        delete rr.display;
+        rr.__auto = rr.__auto.filter(a => a !== m); if (!rr.__auto.length) delete rr.__auto;
+        if (!Object.keys(rr).some(k => !k.startsWith('__'))) delete rules[media][sel];
+        applyLive();
+      }
+    }
     if (moveRefs) {
       if (!keepFields) { moveRefs.xi.value = round(x) + 'px'; moveRefs.yi.value = round(y) + 'px'; }
       moveRefs.row.classList.toggle('changed', !!(x || y));
