@@ -3,6 +3,9 @@
 //   node design-tuner/server.mjs            … 作業フォルダを配信し、HTMLに調整パネルを差し込む
 //   node design-tuner/server.mjs --api-only … Vite/Next など別のdevサーバーを使う場合（保存APIとパネルJSだけ配信）
 // オプション: --root <dir> 作業フォルダ（既定: design-tuner の親） / --port <n>（既定 5178） / --no-open
+//   --tool-from <url> … パネル（tuner.js・fonts.json）を別の場所から読む（例 http://127.0.0.1:5199。SSH トンネルで開発者の PC につなぐ）。
+//                       読めないときは手元のファイル。向こうで変わると、開いているパネルが自動で入れ替わる
+//   （--tool-from が無くても、手元の tuner.js・fonts.json が書き換わると、開いているパネルは自動で入れ替わる）
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -52,8 +55,27 @@ async function loadConfig() {
     return { ...defaults, ...raw };
   } catch { return defaults; }
 }
+// パネルのファイル（--tool-from があればそちらを優先し、つながらなければ手元）
+const TOOL_FROM = typeof args['tool-from'] === 'string' ? args['tool-from'].replace(/\/+$/, '') : '';
+async function toolFile(name) {
+  if (TOOL_FROM) {
+    try {
+      const r = await fetch(`${TOOL_FROM}/${name}`, { signal: AbortSignal.timeout(2500) });
+      if (r.ok) return Buffer.from(await r.arrayBuffer());
+    } catch {}
+  }
+  return fsp.readFile(path.join(TOOL_DIR, name));
+}
+// パネルの版（ファイルの更新時刻）。変わると、開いているパネルが自動で入れ替わる（手元の tuner.js を直接書き換えたときも）
+async function toolVersion() {
+  if (TOOL_FROM) {
+    try { const r = await fetch(`${TOOL_FROM}/version`, { signal: AbortSignal.timeout(2500) }); if (r.ok) return (await r.text()).trim(); } catch {}
+  }
+  const st = await Promise.all(['tuner.js', 'fonts.json'].map(f => fsp.stat(path.join(TOOL_DIR, f)).then(s => `${s.mtimeMs}:${s.size}`, () => '-')));
+  return 'local:' + st.join('|');
+}
 async function loadFonts() {
-  try { return JSON.parse(await fsp.readFile(path.join(TOOL_DIR, 'fonts.json'), 'utf8')); } catch { return []; }
+  try { return JSON.parse((await toolFile('fonts.json')).toString('utf8')); } catch { return []; }
 }
 async function fileMtimes(...files) {
   const out = [];
@@ -343,7 +365,7 @@ async function handleApi(req, res, pathname) {
   const overridesPath = path.join(ROOT, config.overrides);
 
   if (pathname === '/__tuner/tuner.js') {
-    return send(res, 200, await fsp.readFile(path.join(TOOL_DIR, 'tuner.js')), MIME['.js']);
+    return send(res, 200, await toolFile('tuner.js'), MIME['.js']);
   }
   if (pathname === '/__tuner/state' && req.method === 'GET') {
     const tokensCss = await readText(tokensPath);
@@ -387,6 +409,51 @@ async function handleApi(req, res, pathname) {
     return send(res, 200, { ok: true, mtimes: await fileMtimes(tokensPath, overridesPath) });
   }
   // 文章の書き換え：元の HTML の中に元の文章（innerHTML）が1か所だけあれば直接書き換える。無ければ texts.json に記録（AI が反映）
+  // 画像のドラッグ＆ドロップ：ファイルを作業フォルダに保存（同じ名前があれば -2, -3 …）
+  if (pathname === '/__tuner/upload' && req.method === 'POST') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const name = path.basename(String(q.get('name') || 'image')).replace(/[\\/:*?"'<>|#%\s]+/g, '-');
+    const ext = path.extname(name).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg'].includes(ext)) return send(res, 400, { error: '画像ファイル（png・jpg・gif・webp・avif・svg）だけ置けます' });
+    let dir;
+    try { dir = path.join(ROOT, decodeURIComponent(String(q.get('dir') || '/images/'))); } catch { return send(res, 400, { error: 'bad dir' }); }
+    const inside = (d, base) => d === base || d.startsWith(base + path.sep);
+    if (!inside(dir, ROOT) || inside(dir, TOOL_DIR)) return send(res, 400, { error: 'bad dir' });
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > 30 * 1024 * 1024) return send(res, 413, { error: '画像が大きすぎます（30MB まで）' }); chunks.push(c); }
+    await fsp.mkdir(dir, { recursive: true });
+    const base = path.basename(name, ext);
+    let file, i = 1;
+    do { file = path.join(dir, (i === 1 ? base : `${base}-${i}`) + ext); i++; } while (fs.existsSync(file));
+    await fsp.writeFile(file, Buffer.concat(chunks));
+    const rel = path.relative(ROOT, file).split(path.sep);
+    console.log(`[画像] ${rel.join('/')} を保存`);
+    return send(res, 200, { url: '/' + rel.map(encodeURIComponent).join('/'), name: path.basename(file) });
+  }
+  // 画像の差し替え：HTML の中に src="元の値" が1か所だけなら、そこを直接書き換える（無理なときは applied:false → パネルが AI への指示にする）
+  if (pathname === '/__tuner/imgsrc' && req.method === 'POST') {
+    const b = await readBody(req);
+    const page = String(b.page || '/index.html');
+    let file;
+    try { file = path.join(ROOT, decodeURIComponent(page)); } catch { return send(res, 400, { error: 'bad page' }); }
+    if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return send(res, 400, { error: 'bad page' });
+    const oldSrc = String(b.oldSrc || ''), newSrc = String(b.newSrc || '');
+    if (!oldSrc || !newSrc || /["'<>]/.test(newSrc) || !b.simple) return send(res, 200, { applied: false });
+    const html = await readText(file);
+    if (html == null) return send(res, 200, { applied: false });
+    const pats = [`src="${oldSrc}"`, `src='${oldSrc}'`];
+    const hits = pats.reduce((n, p) => n + html.split(p).length - 1, 0);
+    if (hits !== 1) return send(res, 200, { applied: false });
+    const p = pats.find(x => html.includes(x));
+    await backup(file);
+    await fsp.writeFile(file, html.replace(p, () => p.replace(oldSrc, newSrc)), 'utf8');
+    const logPath = path.join(DATA_DIR, 'changes.json');
+    const list = await readJson(logPath, []);
+    list.push({ at: new Date().toISOString(), author: b.author || '', page, type: 'image', target: b.selector || '', from: oldSrc, to: newSrc, applied: true });
+    await writeJson(logPath, list);
+    console.log(`[画像] ${b.author || ''}さん: ${oldSrc} → ${newSrc}（${page}）`);
+    return send(res, 200, { applied: true });
+  }
   if (pathname === '/__tuner/text' && req.method === 'POST') {
     const b = await readBody(req);
     const page = String(b.page || '/index.html');
@@ -429,7 +496,7 @@ async function handleApi(req, res, pathname) {
     const reqs = await readRequests();
     return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing' || isAcked(r)),
       running: ai.running, lastEnd: ai.lastEnd, lastCode: ai.lastCode, error: ai.error,
-      mtimes: await fileMtimes(tokensPath, overridesPath) });
+      mtimes: await fileMtimes(tokensPath, overridesPath), toolVer: await toolVersion() });
   }
   if (pathname === '/__tuner/requests' && req.method === 'GET') {
     return send(res, 200, await readRequests());

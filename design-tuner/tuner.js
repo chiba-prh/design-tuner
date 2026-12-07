@@ -144,18 +144,52 @@
 
   // ---------- 履歴（元に戻す） ----------
   function snapshot() { return JSON.stringify({ tokenValues, rules }); }
+  const selState = () => ({ sel: selected, multi: multiSel.slice(), scope });
+  let future = [];   // やり直し（Shift+Cmd+Z／Ctrl+Shift+Z／Ctrl+Y）用。新しく操作したら消える
   function pushHistory() {
     const now = Date.now();
-    if (now - lastPush > 700) { history.push(snapshot()); if (history.length > 200) history.shift(); }
-    lastPush = now;
+    if (now - lastPush > 700) { history.push({ s: snapshot(), ...selState() }); if (history.length > 200) history.shift(); }
+    lastPush = now; lastActAt = now; future = [];
+  }
+  // 選ぶ要素が変わる直前に呼ぶ（Ctrl+Z で前に選んでいた所へ戻れるように）
+  function pushSel() {
+    const top = history[history.length - 1];
+    if (top && top.sel === selected && top.scope === scope && top.multi.length === multiSel.length && top.s === snapshot()) return;
+    history.push({ s: snapshot(), ...selState() }); if (history.length > 200) history.shift();
+    lastPush = 0; lastActAt = Date.now(); future = [];
+  }
+  let lastActAt = 0;   // 最後に調整・選び直しをした時刻（指示欄にいても、そのあと文字を打っていなければ Ctrl+Z・Esc はパネルの操作に効かせる）
+  // 画像を置いた・差し替えたなど、CSS 以外の操作を 1 回分の履歴にする（Ctrl+Z で fn を実行して戻す）
+  function pushAction(fn, redoFn) {
+    history.push({ s: snapshot(), ...selState(), fn, redo: redoFn }); if (history.length > 200) history.shift();
+    lastPush = 0; lastActAt = Date.now(); future = [];
+    renderAll();
   }
   function undo() {
-    const s = history.pop();
-    if (!s) return;
-    const o = JSON.parse(s);
+    const h = history.pop();
+    if (!h) return;
+    future.push({ s: snapshot(), ...selState(), fn: h.fn, redo: h.redo });
+    if (h.fn) { try { h.fn(); } catch {} }
+    restoreState(h);
+  }
+  function redo() {
+    const f = future.pop();
+    if (!f) return;
+    history.push({ s: snapshot(), ...selState(), fn: f.fn, redo: f.redo });
+    if (f.redo) { try { f.redo(); } catch {} }
+    restoreState(f);
+    setStatus('やり直しました。', 'ok');
+  }
+  function restoreState(h) {
+    const o = JSON.parse(h.s);
     tokenValues = o.tokenValues; rules = o.rules;
+    // そのときに選んでいた要素に戻す（もうページに無い要素は外す）
+    selected = h.sel && document.contains(h.sel) ? h.sel : null;
+    multiSel = h.multi.filter(el => document.contains(el));
+    scope = selected ? h.scope : 'one';
+    if (scope === 'multi' && multiSel.length < 2) { scope = 'one'; multiSel = []; }
     lastPush = 0;
-    applyLive(); renderAll();
+    applyLive(); renderAll(); updateBoxes();
   }
   const isDirty = () => JSON.stringify(tokenValues) !== JSON.stringify(savedTokens) || JSON.stringify(rules) !== savedRules;
 
@@ -212,11 +246,16 @@
     <div class="mboxes"></div>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
+    <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><span class="rhsize"></span></div>
+    <div class="box drop"><span class="tag"></span></div>
+    <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
+    <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
     <div class="panel">
       <header title="ドラッグでパネルを動かせます（ダブルクリックで元の位置）">
         <b>Design Tuner</b>
         <span class="width"></span>
+        <button class="icon lyr" title="階層パネルを出す／しまう（ページの要素を入れ子の一覧で見る）">階層</button>
         <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
       </header>
@@ -259,6 +298,21 @@
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
+    header .icon.lyr{font-size:11px;border:1px solid #d0d7de;padding:1px 6px}header .icon.lyr.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .layers{position:fixed;top:10px;bottom:68px;width:250px;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);
+      display:none;flex-direction:column;pointer-events:auto;font-size:12px;overflow:hidden}
+    .lhead{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid #eaeef2;background:#f6f8fa}.lhead b{font-size:13px}
+    .lhint{color:#8c959f;font-size:10px;margin-right:auto}
+    .ltree{overflow:auto;flex:1;padding:4px 0}
+    .lrow{display:flex;align-items:center;gap:2px;height:24px;padding-right:8px;cursor:pointer;white-space:nowrap;border-left:3px solid transparent}
+    .lrow:hover{background:#f3f6fa}
+    .lrow.sel{background:#ddeafd;border-left-color:#1f6feb;font-weight:700}
+    .lrow.anc>.lname{color:#1f6feb}
+    .lrow.ref{box-shadow:inset 0 0 0 1px #c9b6f5}
+    .ltog{width:16px;flex:none;text-align:center;color:#8c959f;font-size:10px}
+    .lname{overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .lname small{color:#8c959f;font-weight:400;margin-left:4px}
+    .lrow.dim{opacity:.45}
     .rs{position:absolute;z-index:5;touch-action:none}
     .rs[data-e=l]{left:0;top:0;bottom:0;width:6px;cursor:ew-resize}.rs[data-e=r]{right:0;top:0;bottom:0;width:6px;cursor:ew-resize}
     .rs[data-e=b]{left:0;right:0;bottom:0;height:6px;cursor:ns-resize}
@@ -431,6 +485,21 @@
     @keyframes dtdots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
     .aistate.busy{animation:dtpulse 1.4s ease-in-out infinite}
     .box{position:fixed;pointer-events:none;display:none}
+    .rh{position:fixed;pointer-events:none;display:none}
+    .rh i{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid #1f6feb;border-radius:2px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);z-index:1}
+    .rh i[data-h=tl]{left:0;top:0;cursor:nwse-resize}.rh i[data-h=tr]{left:100%;top:0;cursor:nesw-resize}
+    .rh i[data-h=br]{left:100%;top:100%;cursor:nwse-resize}.rh i[data-h=bl]{left:0;top:100%;cursor:nesw-resize}
+    .rh b{position:absolute;pointer-events:auto}
+    .rh b[data-h=t],.rh b[data-h=b]{left:6px;right:6px;height:8px;cursor:ns-resize}.rh b[data-h=t]{top:-4px}.rh b[data-h=b]{bottom:-4px}
+    .rh b[data-h=l],.rh b[data-h=r]{top:6px;bottom:6px;width:8px;cursor:ew-resize}.rh b[data-h=l]{left:-4px}.rh b[data-h=r]{right:-4px}
+    .rh b:hover{background:rgba(31,111,235,.25)}
+    .rh.crop{outline:2px solid #f0379a;outline-offset:0}.rh.crop i{border-color:#f0379a}
+    .rhsize{position:absolute;right:0;bottom:-26px;background:#1f6feb;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:0 6px;border-radius:4px;white-space:nowrap;display:none}
+    .rh.on .rhsize{display:block}
+    .guide{position:fixed;pointer-events:none;display:none;background:#f0379a;z-index:3}
+    .guide.gv{width:1px}.guide.gh{height:1px}
+    .box.drop{border:2px dashed #8250df;background:rgba(130,80,223,.08)}
+    .box.drop .tag{position:absolute;left:-2px;top:-22px;background:#8250df;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
     .sel{outline:2px solid #1f6feb}
     .sel .tag{position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:11px/18px Consolas,monospace;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
@@ -466,6 +535,7 @@
     const x = Math.min(Math.max(pos.x, 0), window.innerWidth - w);
     const y = Math.min(Math.max(pos.y, 0), window.innerHeight - Math.min(height, 120));
     Object.assign(panel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto', height: Math.min(height, window.innerHeight - y - 10) + 'px' });
+    if (typeof placeLayers === 'function') placeLayers();
   }
   {
     const head = $('header');
@@ -523,6 +593,89 @@
     rs.addEventListener('pointercancel', end);
     rs.addEventListener('dblclick', () => { pw = W0; localStorage.removeItem(LS + 'w'); placePanel(); });
   }
+  // ---------- 階層パネル（Illustrator のレイヤーのように、ページの要素を入れ子の一覧で見る） ----------
+  let layersOpen = localStorage.getItem(LS + 'layers') === '1';
+  const layersEl = $('.layers'), ltree = $('.ltree');
+  const lOpen = new Set();     // 手で開いた要素
+  const lClosed = new Set();   // 手で閉じた要素（選んでいる所の親でも閉じたまま）
+  const SKIP_TAGS = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|BR|WBR|SOURCE|TRACK|PATH|G|DEFS|USE)$/i;
+  const layerKids = el => [...el.children].filter(c => c !== hostEl && !SKIP_TAGS.test(c.tagName) && !c.classList.contains('__dt-dropped'));
+  // 簡潔な名前：種類＋中の文字の先頭（無ければ class）
+  function layerName(el) {
+    const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\s+/g, ' ').trim();
+    const t = (el.tagName === 'IMG' ? el.getAttribute('alt') : own) || (layerKids(el).length ? '' : snippetOf(el, 12));
+    const cls = classesOf(el)[0];
+    const short = t ? `「${t.length > 12 ? t.slice(0, 12) + '…' : t}」` : '';
+    return { name: kindOf(el) + short, sub: cls ? '.' + cls : (el.id ? '#' + el.id : '') };
+  }
+  function placeLayers() {
+    if (!layersOpen || collapsed) { layersEl.style.display = 'none'; return; }
+    layersEl.style.display = 'flex';
+    const r = panel.getBoundingClientRect(), W = 250, gap = 8;
+    // パネルの内側（画面の中央寄り）に並べる。はみ出すときは反対側
+    let left = r.left - W - gap;
+    if (side === 'left' && !pos) left = r.right + gap;
+    if (left < 0) left = r.right + gap;
+    if (left + W > innerWidth) left = Math.max(0, r.left - W - gap);
+    Object.assign(layersEl.style, { left: left + 'px', right: 'auto' });
+  }
+  function selectFromLayer(el) {
+    if (el !== selected) pushSel();
+    selected = el; scope = 'one'; multiSel = []; childTrail = [];
+    if (tab !== 'element') tab = 'element';
+    media = mediaForWidth();
+    const r = el.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    renderAll(); updateBoxes();
+  }
+  function renderLayers() {
+    if (!layersOpen || collapsed) { placeLayers(); return; }
+    placeLayers();
+    $('.lyr').classList.toggle('on', layersOpen);
+    const keep = ltree.scrollTop;
+    ltree.innerHTML = '';
+    const path = new Set();
+    for (let p = selected; p; p = p.parentElement) path.add(p);
+    const refEls = new Set(chatRefs.flatMap(r => r.els || [r.el]));
+    let selRow = null, count = 0;
+    const walk = (el, depth) => {
+      if (count > 1500) return;
+      const kids = layerKids(el);
+      const open = !lClosed.has(el) && (lOpen.has(el) || (path.has(el) && el !== selected) || depth === 0);
+      for (const c of kids) {
+        count++;
+        const cKids = layerKids(c);
+        const cOpen = cKids.length && !lClosed.has(c) && (lOpen.has(c) || (path.has(c) && c !== selected));
+        const { name, sub } = layerName(c);
+        const cs = getComputedStyle(c);
+        const row = h('div', { class: 'lrow' + (c === selected || multiSel.includes(c) ? ' sel' : '') + (path.has(c) && c !== selected ? ' anc' : '') + (refEls.has(c) ? ' ref' : '') + (cs.display === 'none' || cs.visibility === 'hidden' ? ' dim' : ''),
+          style: `padding-left:${4 + depth * 12}px`, title: uniqueSelector(c) },
+          h('span', { class: 'ltog' }, cKids.length ? (cOpen ? '▾' : '▸') : ''),
+          h('span', { class: 'lname' }, name, sub ? h('small', {}, sub) : null));
+        row.querySelector('.ltog').onclick = ev => {
+          ev.stopPropagation();
+          if (cOpen) { lOpen.delete(c); lClosed.add(c); } else { lClosed.delete(c); lOpen.add(c); }
+          renderLayers();
+        };
+        row.onclick = () => selectFromLayer(c);
+        row.onmouseenter = () => { const r = c.getBoundingClientRect(); if (r.width || r.height) place(c, hoverBox); };
+        row.onmouseleave = () => { hoverBox.style.display = 'none'; };
+        ltree.append(row);
+        if (c === selected) selRow = row;
+        if (cOpen) walk(c, depth + 1);
+      }
+    };
+    walk(document.body, 0);
+    ltree.scrollTop = keep;
+    // 選んでいる行が見えるように
+    if (selRow) {
+      const tr = ltree.getBoundingClientRect(), rr = selRow.getBoundingClientRect();
+      if (rr.top < tr.top || rr.bottom > tr.bottom) ltree.scrollTop += rr.top - tr.top - tr.height / 2;
+    }
+  }
+  $('.lyr').onclick = () => { layersOpen = !layersOpen; localStorage.setItem(LS + 'layers', layersOpen ? '1' : '0'); $('.lyr').classList.toggle('on', layersOpen); renderLayers(); };
+  $('.lclose').onclick = () => { layersOpen = false; localStorage.setItem(LS + 'layers', '0'); $('.lyr').classList.remove('on'); renderLayers(); };
+
   function layout() {
     panel.classList.toggle('right', side === 'right');
     panel.classList.toggle('left', side === 'left');
@@ -530,6 +683,7 @@
     $('.fab').style.right = side === 'right' ? '16px' : 'auto';
     $('.fab').style.left = side === 'left' ? '16px' : 'auto';
     panel.style.display = collapsed ? 'none' : 'flex';
+    requestAnimationFrame(placeLayers);
     $('.fab').style.display = 'block';
     $('.fab').classList.toggle('open', !collapsed);
   }
@@ -568,6 +722,7 @@
     else if (tab === 'group') renderGroups();
     else renderRequests();
     updateFooter(); updateWidth(); updateAskTo();
+    renderLayers();
   }
 
   // ---------- 共通の入力部品 ----------
@@ -664,8 +819,8 @@
     '<path d="M8 8l6.5 2.4-2.9 1.2-1.2 2.9z" fill="currentColor" stroke-linejoin="round"/></svg>';
   function inspectTool() {
     return h('div', { class: 'tool' },
-      h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Alt+C で切り替え）', onclick: () => toggleSelecting() },
-        h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'Alt+C')),
+      h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（V キーで切り替え）', onclick: () => toggleSelecting() },
+        h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'V')),
       h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択'),
       h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc でも外せます）', onclick: () => clearSelection() }, '選択解除'),
@@ -711,16 +866,25 @@
   }
   function selectMany(els) {
     if (!els.length) { setStatus('四角の中に選べる要素がありませんでした。', 'err'); return; }
+    pushSel();
     if (els.length === 1) { selected = els[0]; scope = 'one'; multiSel = []; }
     else { multiSel = els; selected = els[0]; scope = 'multi'; }
     childTrail = []; media = mediaForWidth(); tab = 'element';
     setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
     renderAll(); updateBoxes();
   }
-  // 選択を外す（指示欄に入れた【…】の印は文章の一部なので残す）
+  // 選択を外す。選んだときに指示欄へ入った【…】の印と紫の枠もまとめて外す（自分で書いた文字は残す）
   function clearSelection() {
+    if (selected || multiSel.length) pushSel();
     selected = null; multiSel = []; scope = 'one'; childTrail = [];
-    if (selecting) setSelecting(false);
+    if (chatRefs.length) {
+      for (const ta of new Set([$('.asktext'), chatTa].filter(x => x && x.isConnected))) {
+        let v = ta.value;
+        for (const r of chatRefs) v = v.replace(r.mark, '');
+        if (v !== ta.value) { ta.value = v.replace(/^\s+$/, ''); ta.dispatchEvent(new Event('input')); }
+      }
+      chatRefs = []; refSeq = 0; renderChatRefs();
+    }
     if (rangeMode) { rangeMode = false; rangeStart = null; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = ''; $('.rangebox').style.display = 'none'; }
     hoverBox.style.display = 'none';
     renderAll(); updateBoxes();
@@ -856,6 +1020,35 @@
     if (!sel) return;
     const { x, y } = parseTranslate(ruleFor(media, sel).translate);
     setTranslate(x + dx, y + dy, sel);
+  }
+  // ---------- 重なり順（z-index）。position が static のままだと効かないので relative にする ----------
+  function setZ(sel, mode) {
+    const el = ctlEl;
+    if (!el) return;
+    const cs = getComputedStyle(el);
+    let z = parseInt(cs.zIndex); if (isNaN(z)) z = 0;
+    const others = [...(el.parentElement ? el.parentElement.children : [])].filter(x => x !== el)
+      .map(x => parseInt(getComputedStyle(x).zIndex)).filter(n => !isNaN(n));
+    if (mode === 'up') z += 1;
+    else if (mode === 'down') z -= 1;
+    else if (mode === 'top') z = Math.max(z, 0, ...others) + 1;
+    else if (mode === 'bottom') z = Math.min(z, 0, ...others) - 1;
+    if (cs.position === 'static') setProp('position', 'relative', sel);
+    setProp('z-index', String(z), sel);
+    setStatus(`重なり順を ${z} にしました（大きいほど前）。`, 'ok');
+    renderAll(); updateBoxes();
+  }
+  function zControl(sel) {
+    const cur = ruleFor(media, sel)['z-index'];
+    const shown = cur != null ? cur : (ctlEl ? getComputedStyle(ctlEl).zIndex : 'auto');
+    const b = (label, mode, title) => h('button', { class: 'btn small', title, onclick: () => setZ(sel, mode) }, label);
+    const reset = h('button', { class: 'reset', title: '重なり順の調整を消す', onclick: () => { setProp('z-index', '', sel); if (ruleFor(media, sel).position === 'relative') setProp('position', '', sel); renderAll(); } }, '↺');
+    return h('div', { class: 'ctl' + (cur != null ? ' changed' : '') },
+      h('div', { class: 'lab', title: '大きいほど前に出ます' }, '重なり順', h('small', {}, `z-index：${shown}`)),
+      h('div', { class: 'in', style: 'flex-wrap:wrap;gap:4px' },
+        b('最背面', 'bottom', 'いちばん後ろへ（Ctrl+Shift+[）'), b('背面へ', 'down', '1つ後ろへ（Ctrl+[）'),
+        b('前面へ', 'up', '1つ前へ（Ctrl+]）'), b('最前面', 'top', 'いちばん前へ（Ctrl+Shift+]）')),
+      reset);
   }
   function moveControl(sel) {
     const { x, y } = parseTranslate(ruleFor(media, sel).translate);
@@ -1111,6 +1304,7 @@
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
     main.append(moveControl(sel));
+    main.append(zControl(sel));
 
     let sec = null;
     for (const p of PROPS) {
@@ -1199,6 +1393,7 @@
   function selectParent() {
     if (selected && selected.parentElement && selected.parentElement !== document.documentElement && selected.parentElement !== document.body) {
       childTrail.push(selected);
+      pushSel();
       selected = selected.parentElement; scope = 'one'; renderAll(); updateBoxes();
     }
   }
@@ -1206,6 +1401,7 @@
     const c = childOf(selected);
     if (!c) return;
     if (childTrail[childTrail.length - 1] === c) childTrail.pop(); else childTrail = [];
+    pushSel();
     selected = c; scope = 'one'; renderAll(); updateBoxes();
   }
 
@@ -1369,6 +1565,13 @@
   }
   document.addEventListener('dblclick', e => {
     if (tab !== 'element' || inPanel(e) || editing) return;
+    if (cropping) { e.preventDefault(); e.stopPropagation(); return; }
+    // 画像（背景画像の要素も）をダブルクリック → トリミング
+    {
+      let t = selected && selected.contains(e.target) ? selected : null;
+      if (beforeClick && beforeClick !== selected && beforeClick.contains(e.target) && canCrop(beforeClick)) { selected = beforeClick; renderAll(); t = beforeClick; }
+      if (t && canCrop(t) && (t.tagName === 'IMG' || !t.innerText.trim())) { e.preventDefault(); e.stopPropagation(); startCrop(t); return; }
+    }
     if (!selecting) {
       if (selected && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); startEdit(selected); }
       return;
@@ -1669,12 +1872,12 @@
   }
   // AI の返事・状態の変化を拾うため、5秒ごとに読み直す（書いている途中は画面を作り直さない）
   let lastReqJson = '';
-  let aiAuto = false, loadedMtimes = '';
+  let aiAuto = false, loadedMtimes = '', loadedToolVer = '', toolNoticeShown = false;
   // 再読み込みしても、開いていたタブ・スレッド・スクロール位置を戻す
   // 打ち込み中の文字・【…】の印・カーソル位置も覚えて戻す。キーを打っている最中（1.5秒以内）は待ってから読み込み直す
   let lastTypeAt = 0;
-  shadow.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') lastTypeAt = Date.now(); }, true);
-  function autoReload(msg) {
+  shadow.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA' && e.isTrusted) lastTypeAt = Date.now(); }, true);   // 自分で打ったときだけ（【…】の自動挿入は数えない）
+  function autoReload(msg, after = 'AI の作業を反映しました。') {
     setStatus(msg, 'ok');
     const go = () => {
       if (Date.now() - lastTypeAt < 1500) { setTimeout(go, 800); return; }   // 打っている最中は待つ
@@ -1682,7 +1885,7 @@
       const a = shadow.activeElement;
       const thread = $('main textarea');
       if (thread && openReq) drafts[openReq] = thread.value;
-      const state = { tab, openReq, y: window.scrollY, at: Date.now(),
+      const state = { tab, openReq, y: window.scrollY, at: Date.now(), after,
         ask: ask.value, drafts,
         focus: a === ask ? 'ask' : (a && a === thread ? 'thread' : ''), caret: a && a.tagName === 'TEXTAREA' ? [a.selectionStart, a.selectionEnd] : null,
         refs: chatRefs.map(r => ({ n: r.n, selector: r.selector, mark: r.mark, desc: r.desc, many: !!r.els })) };
@@ -1711,7 +1914,7 @@
       renderChatRefs(); updateBoxes();
       const ta = r.focus === 'ask' ? $('.asktext') : r.focus === 'thread' ? $('main textarea') : null;
       if (ta) { ta.focus(); if (r.caret) { ta.selectionStart = r.caret[0]; ta.selectionEnd = r.caret[1]; } }
-      setStatus('AI の作業を反映しました。', 'ok');
+      setStatus(r.after || 'AI の作業を反映しました。', 'ok');
     }, 400);
   }
   function showReloadNotice(msg) {
@@ -1736,6 +1939,15 @@
         st.textContent = a.watching ? 'AI：Claude Code が待機中' : '⚠ AI 未接続';
         if (!a.watching) st.title = 'Claude Code に「編集モード起動して」と頼むと、AI が見張りを始めて、送った指示にすぐ対応します。';
       } else st.textContent = a.mode === 'claude' ? 'AI：自動で対応' : 'AI：手動';
+      // パネル自体が新しくなったら（--tool-from で開発者の PC から読んでいるとき）入れ替える
+      if (a.toolVer) {
+        if (!loadedToolVer) loadedToolVer = a.toolVer;
+        else if (a.toolVer !== loadedToolVer && !toolNoticeShown) {
+          toolNoticeShown = true;
+          if (!isDirty()) autoReload('パネルが新しくなりました。読み込み直します…', 'パネルを新しくしました。');
+          else showReloadNotice('パネルが新しくなりました。保存するか元に戻してから再読み込みしてください。');
+        }
+      }
       if (loadedMtimes && a.mtimes !== loadedMtimes && !a.working && !fileNoticeShown) {
         fileNoticeShown = true;
         showReloadNotice('AI がファイルを更新しました。再読み込みすると反映されます。');
@@ -1808,8 +2020,9 @@
     drawGroupBoxes();
     drawRefBoxes();
     drawMultiBoxes();
-    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; return; }
     place(selected, selBox);
+    placeHandles();
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
     const cs = getComputedStyle(selected);
@@ -1821,6 +2034,340 @@
     Object.assign(pBox.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
       borderWidth: `${pt}px ${pr}px ${pb}px ${pl}px` });
   }
+  // ---------- 選んだ要素の端のつまみで大きさを変える（画像は縦横比そのまま） ----------
+  const rh = $('.rh');
+  const isImgEl = el => el && /^(IMG|PICTURE|VIDEO|svg|CANVAS)$/.test(el.tagName);
+  function placeHandles() {
+    const el = selected;
+    const ok = el && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && (isImgEl(el) || getComputedStyle(el).display !== 'inline');
+    if (!ok) { rh.style.display = 'none'; return; }
+    const r = el.getBoundingClientRect();
+    rh.classList.toggle('img', isImgEl(el));
+    Object.assign(rh.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  }
+  for (const hd of rh.querySelectorAll('i, b')) {
+    const kind = hd.dataset.h;   // t r b l / tl tr br bl。動かした辺の反対側は止めたまま
+    hd.title = isImgEl(selected) ? 'ドラッグで大きさを変える（縦横比そのまま。Shift を押しながらで縦横を別々に）' : 'ドラッグで大きさを変える';
+    let st = null;
+    hd.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || !selected || !ctlSel) return;
+      const r = selected.getBoundingClientRect();
+      const t0 = parseTranslate(ruleFor(media, ctlSel).translate);
+      st = { mx: e.clientX, my: e.clientY, w: r.width, h: r.height, img: isImgEl(selected), sel: ctlSel, r, tx: t0.x, ty: t0.y };
+      hd.setPointerCapture(e.pointerId);
+      rh.classList.add('on');
+      e.preventDefault(); e.stopPropagation();
+    });
+    hd.addEventListener('pointermove', e => {
+      if (!st) return;
+      const dx = e.clientX - st.mx, dy = e.clientY - st.my;
+      const H = kind.includes('l') ? -1 : kind.includes('r') ? 1 : 0;   // 横に広げる向き
+      const V = kind.includes('t') ? -1 : kind.includes('b') ? 1 : 0;   // 縦に広げる向き
+      let w = st.w, hh = st.h;
+      const cropBox = st.img && cropping && cropping.el === selected;   // トリミング中は枠だけ変える（中の写真は cover で切り取られる）
+      if (st.img && !e.shiftKey && !cropBox) {   // 画像：縦横比そのまま。幅を決めて高さは auto
+        const kw = H ? (st.w + H * dx) / st.w : 0, kh = V ? (st.h + V * dy) / st.h : 0;
+        const k = H && V ? Math.max(kw, kh) : (H ? kw : kh);
+        w = Math.max(16, Math.round(st.w * k));
+        setProp('width', w + 'px', st.sel); setProp('height', 'auto', st.sel);
+        hh = Math.round(w * st.h / st.w);
+      } else {
+        if (H) { w = Math.max(16, Math.round(st.w + H * dx)); setProp('width', w + 'px', st.sel); }
+        if (V) {
+          hh = Math.max(8, Math.round(st.h + V * dy));
+          if (st.img) setProp('height', hh + 'px', st.sel);   // 画像（Shift／トリミング中）：高さもそのまま決める
+          else setProp('min-height', hh + 'px', st.sel);      // 高さは最低の高さ（文字が増えてもはみ出さない）
+        }
+      }
+      // 反対側の辺を止めておく（左や上をつかんだら右・下が、右や下をつかんだら左・上が動かないよう translate で合わせる）
+      const now = selected.getBoundingClientRect();
+      const cur = parseTranslate(ruleFor(media, st.sel).translate);
+      let nx = cur.x, ny = cur.y;
+      if (H === -1 || (H === 0 && st.img && V)) nx += (H === -1 ? st.r.right - now.right : st.r.left - now.left);
+      else nx += st.r.left - now.left;
+      if (V === -1) ny += st.r.bottom - now.bottom; else ny += st.r.top - now.top;
+      if (Math.round(nx) !== Math.round(cur.x) || Math.round(ny) !== Math.round(cur.y)) setTranslate(Math.round(nx), Math.round(ny), st.sel);
+      rh.querySelector('.rhsize').textContent = `${w} × ${hh}`;
+      updateBoxes();
+    });
+    const end = () => {
+      if (!st) return;
+      st = null; rh.classList.remove('on');
+      renderAll(); updateBoxes();
+      setStatus('大きさを変えました。保存すると CSS に書き込みます（AI に頼めば、どの画面幅でも崩れない形に直します）。', 'ok');
+    };
+    hd.addEventListener('pointerup', end);
+    hd.addEventListener('pointercancel', end);
+    hd.addEventListener('dblclick', () => {   // ダブルクリックで大きさの調整を消す
+      if (!ctlSel) return;
+      for (const p of ['width', 'height', 'min-height']) setProp(p, '', ctlSel);
+      renderAll(); updateBoxes();
+    });
+  }
+
+  // ---------- トリミング：画像をダブルクリック → 枠はそのまま、中の写真だけをドラッグで動かす ----------
+  // <img> は object-fit:cover ＋ object-position、背景画像の要素は background-position を変える。枠の大きさは四隅・辺で変えられる（中は切り取り）
+  let cropping = null;
+  const hasBg = el => el && el.tagName !== 'IMG' && getComputedStyle(el).backgroundImage.includes('url(');
+  const canCrop = el => el && (el.tagName === 'IMG' || hasBg(el));
+  // クリックした所の要素：文字の無い覆い（リンクの枠・飾りの div など）に当たったときは、その下のいちばん手前の画像を選ぶ
+  function pickAt(e) {
+    const el = e.target;
+    if (!el || el.nodeType !== 1 || MEDIA_TAGS.test(el.tagName) || (el.innerText || '').trim()) return el;
+    const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== document.documentElement && x !== document.body);
+    const m = stack.find(x => MEDIA_TAGS.test(x.tagName) || hasBg(x));
+    if (m) return m.tagName === 'PICTURE' ? (m.querySelector('img') || m) : m;
+    // pointer-events:none の画像は上の一覧に出ないので、その位置にある画像のうち後ろに書かれたもの（＝手前）を選ぶ
+    const hit = [...document.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && getComputedStyle(i).visibility !== 'hidden'; });
+    return hit.length ? hit[hit.length - 1] : el;
+  }
+  function startCrop(el) {
+    if (!ctlSel) return;
+    const isImg = el.tagName === 'IMG';
+    const cs = getComputedStyle(el);
+    if (isImg) {
+      const r = el.getBoundingClientRect();
+      // 枠の大きさを今のままに固定してから cover にする（縦横比を崩して伸ばしていた画像も、切り取りに変わる）
+      if (cs.objectFit !== 'cover') { setProp('width', Math.round(r.width) + 'px', ctlSel); setProp('height', Math.round(r.height) + 'px', ctlSel); setProp('object-fit', 'cover', ctlSel); }
+    } else if (cs.backgroundSize === 'auto' || cs.backgroundSize === 'auto auto') setProp('background-size', 'cover', ctlSel);
+    cropping = { el, sel: ctlSel, isImg };
+    rh.classList.add('crop');
+    document.documentElement.style.cursor = 'grab';
+    setStatus('トリミング中：写真をドラッグで動かす（四隅・辺で枠の大きさ）。Enter／Esc／外をクリックで終わり。', 'ok');
+    updateBoxes();
+  }
+  function endCrop() {
+    if (!cropping) return;
+    cropping = null; rh.classList.remove('crop');
+    document.documentElement.style.cursor = selecting ? 'crosshair' : '';
+    setStatus('トリミングを終えました。保存すると CSS に書き込みます。', 'ok');
+    renderAll(); updateBoxes();
+  }
+  const pctPair = (v, def = 50) => { const a = String(v || '').trim().split(/\s+/); const n = x => (x && x.endsWith('%')) ? parseFloat(x) : ({ left: 0, top: 0, center: 50, right: 100, bottom: 100 }[x] ?? def); return [n(a[0]), n(a[1] ?? a[0])]; };
+  let cropDrag = null;
+  document.addEventListener('mousedown', e => {
+    if (!cropping || e.button !== 0 || inPanel(e)) return;
+    if (!cropping.el.contains(e.target)) { endCrop(); return; }
+    e.preventDefault(); e.stopPropagation();
+    const el = cropping.el, cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    // 枠からはみ出している量（これが 0 の向きには動かせない）
+    let ow = 0, oh = 0;
+    if (cropping.isImg) { const nw = el.naturalWidth || r.width, nh = el.naturalHeight || r.height; const k = Math.max(r.width / nw, r.height / nh); ow = nw * k - r.width; oh = nh * k - r.height; }
+    else { const im = new Image(); im.src = (cs.backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || ''; const nw = im.naturalWidth || r.width, nh = im.naturalHeight || r.height; const k = Math.max(r.width / nw, r.height / nh); ow = nw * k - r.width; oh = nh * k - r.height; }
+    const [px, py] = pctPair(cropping.isImg ? cs.objectPosition : `${cs.backgroundPositionX} ${cs.backgroundPositionY}`);
+    cropDrag = { mx: e.clientX, my: e.clientY, px, py, ow, oh, moved: false };
+    document.documentElement.style.cursor = 'grabbing';
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!cropDrag) return;
+    e.preventDefault(); e.stopPropagation();
+    const dx = e.clientX - cropDrag.mx, dy = e.clientY - cropDrag.my;
+    if (Math.hypot(dx, dy) > 2) cropDrag.moved = true;
+    const clamp = v => Math.min(100, Math.max(0, Math.round(v * 10) / 10));
+    const x = cropDrag.ow > 0.5 ? clamp(cropDrag.px - dx / cropDrag.ow * 100) : cropDrag.px;   // 写真を右へ動かす＝見える所は左へ
+    const y = cropDrag.oh > 0.5 ? clamp(cropDrag.py - dy / cropDrag.oh * 100) : cropDrag.py;
+    setProp(cropping.isImg ? 'object-position' : 'background-position', `${x}% ${y}%`, cropping.sel);
+    rh.querySelector('.rhsize').textContent = `位置 ${x}% ${y}%`;
+    rh.classList.add('on');
+  }, true);
+  document.addEventListener('mouseup', e => {
+    if (!cropDrag) return;
+    e.preventDefault(); e.stopPropagation();
+    if (cropDrag.moved) suppressClick = true;
+    else suppressClick = true;   // トリミング中のクリックで選び直さない
+    cropDrag = null; rh.classList.remove('on');
+    document.documentElement.style.cursor = 'grab';
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (cropping && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); e.stopImmediatePropagation(); endCrop(); }
+  }, true);
+
+  // ---------- 動かすときの吸着（Figma のように、中央や端に近づくとカチッと止まり、ピンクの線が出る） ----------
+  const SNAP = 6, SNAP_C = 16;   // 端は 6px、中央は 16px 以内で吸い付く（中央は強めに）
+  const gv = $('.gv'), gh = $('.gh');
+  function hideGuides() { gv.style.display = gh.style.display = 'none'; }
+  // 吸着の相手：要素より広い（高い）いちばん近い親。中央・両端にそろえる
+  function snapBox(el, r, axis) {
+    let p = el.parentElement;
+    while (p && p !== document.documentElement) {
+      const b = p.getBoundingClientRect();
+      if (axis === 'x' ? b.width > r.width + 4 : b.height > r.height + 4) return b;
+      p = p.parentElement;
+    }
+    return { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
+  }
+  function snapMove(nx, ny, lock = '') {
+    const r0 = elDrag.r, el = elDrag.el;
+    const left = r0.left - elDrag.x + nx, top = r0.top - elDrag.y + ny;
+    const px = snapBox(el, r0, 'x'), py = snapBox(el, r0, 'y');
+    const pick = cands => cands.reduce((best, c) => Math.abs(c.d) <= (c.t || SNAP) && (!best || Math.abs(c.d) < Math.abs(best.d)) ? c : best, null);
+    let sx = pick([
+      { d: px.left + px.width / 2 - (left + r0.width / 2), at: px.left + px.width / 2, t: SNAP_C },   // 親の中央
+      { d: innerWidth / 2 - (left + r0.width / 2), at: innerWidth / 2, t: SNAP_C },                    // 画面の中央
+      { d: px.left - left, at: px.left },                                                   // 親の左端
+      { d: px.right - (left + r0.width), at: px.right },                                    // 親の右端
+      { d: -nx, at: r0.left - elDrag.x + r0.width / 2 },                                    // 元の位置（ずらす前）
+    ]);
+    let sy = pick([
+      { d: py.top + py.height / 2 - (top + r0.height / 2), at: py.top + py.height / 2, t: SNAP_C },
+      { d: py.top - top, at: py.top },
+      { d: py.bottom - (top + r0.height), at: py.bottom },
+      { d: -ny, at: r0.top - elDrag.y + r0.height / 2 },
+    ]);
+    if (lock === 'y') sx = null;   // まっすぐ動かしている方向以外は吸着で動かさない
+    if (lock === 'x') sy = null;
+    if (sx) { nx += sx.d; Object.assign(gv.style, { display: 'block', left: Math.round(sx.at) + 'px', top: Math.min(py.top, top) + 'px', height: Math.max(py.height, r0.height) + 'px' }); } else gv.style.display = 'none';
+    if (sy) { ny += sy.d; Object.assign(gh.style, { display: 'block', top: Math.round(sy.at) + 'px', left: Math.min(px.left, left) + 'px', width: Math.max(px.width, r0.width) + 'px' }); } else gh.style.display = 'none';
+    return { x: Math.round(nx), y: Math.round(ny) };
+  }
+
+  // ---------- Finder（エクスプローラー）から画像をドラッグ＆ドロップ ----------
+  // 画像の上に落とす → その画像を差し替え（HTML の src を直接書き換え。できないときは指示欄に入れて AI へ）
+  // それ以外の所に落とす → 落とした所に仮に表示し、指示欄に「ここに置きたい」を入れる（送ると AI がきちんと組み込む）
+  const dropBox = $('.drop');
+  const isFileDrag = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  const dropTarget = e => {
+    let el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el === document.documentElement) return document.body;
+    if (el.tagName === 'SOURCE') el = el.parentElement.querySelector('img') || el;
+    return el;
+  };
+  const imgDir = () => {   // 新しい画像を置くフォルダ：ページの画像でいちばん多いフォルダ（無ければ /images/）
+    const n = {};
+    for (const im of document.images) {
+      try { const u = new URL(im.currentSrc || im.src, location.href); if (u.origin !== location.origin) continue; const d = u.pathname.replace(/[^/]*$/, ''); n[d] = (n[d] || 0) + 1; } catch {}
+    }
+    return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '/images/';
+  };
+  document.addEventListener('dragover', e => {
+    if (!isFileDrag(e) || collapsed || inPanel(e)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+    const t = dropTarget(e);
+    place(t, dropBox);
+    const into = selected && !isMulti() && tab === 'element' && !isImgEl(selected) && t.tagName !== 'IMG' ? selected : null;
+    if (into) place(into, dropBox);
+    dropBox.querySelector('.tag').textContent = t.tagName === 'IMG' ? 'ここに落とすと、この画像を差し替え' : into ? '選んでいる要素の中に置く' : 'ここに置く';
+  }, true);
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) dropBox.style.display = 'none'; }, true);
+  document.addEventListener('drop', async e => {
+    if (!isFileDrag(e) || collapsed || inPanel(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    dropBox.style.display = 'none';
+    const file = [...e.dataTransfer.files].find(f => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(f.name));
+    if (!file) { setStatus('画像ファイル（png・jpg・gif・webp・avif・svg）を落としてください。', 'err'); return; }
+    const t = dropTarget(e);
+    const replacing = t.tagName === 'IMG';
+    const rawOld = replacing ? (t.getAttribute('src') || '') : '';
+    let dir = imgDir();
+    if (replacing) { try { dir = new URL(t.currentSrc || t.src, location.href).pathname.replace(/[^/]*$/, ''); } catch {} }
+    setStatus('画像を保存しています…');
+    let up;
+    try {
+      const res = await fetch(API + `/__tuner/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      up = await res.json();
+      if (!res.ok) throw new Error(up.error || res.status);
+    } catch (err) { setStatus('画像の保存に失敗しました: ' + err.message, 'err'); return; }
+    const ask = $('.asktext');
+    const before = { ask: ask.value, refs: chatRefs.slice(), refSeq };
+    const restoreAsk = () => { ask.value = before.ask; chatRefs = before.refs; refSeq = before.refSeq; renderChatRefs(); };
+    if (replacing) {
+      const simple = !t.closest('picture') && !t.hasAttribute('srcset');
+      const oldSrcset = t.getAttribute('srcset');
+      const pic = t.closest('picture');
+      const oldSources = pic ? [...pic.querySelectorAll('source')] : [];
+      const newRaw = rawOld.includes('/') ? rawOld.replace(/[^/]*$/, '') + up.name : (rawOld && !rawOld.startsWith('/') ? up.name : up.url);
+      t.removeAttribute('srcset'); t.closest('picture')?.querySelectorAll('source').forEach(s => s.remove());
+      t.src = up.url;
+      let applied = false;
+      try {
+        const res = await fetch(API + '/__tuner/imgsrc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          author: authorInput.value.trim(), page: pagePath(), selector: uniqueSelector(t), oldSrc: rawOld, newSrc: newRaw, simple }) });
+        applied = (await res.json()).applied;
+      } catch {}
+      if (applied) setStatus(`画像を差し替えました（${up.url}）。HTML に書き込みました。Ctrl+Z で元に戻せます。`, 'ok');
+      else {
+        addChatRef(t, false, true);
+        insertAtCaret($('.asktext'), `を、置いた画像「${up.url}」に差し替えたい`);
+        setStatus('画像を保存しました。HTML の作りが複雑なので、指示欄の内容を確かめて「AI に送る」を押してください。', 'ok');
+      }
+      const after = { ask: ask.value, refs: chatRefs.slice(), refSeq };
+      const setSrc = (from, to) => fetch(API + '/__tuner/imgsrc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        author: authorInput.value.trim(), page: pagePath(), selector: uniqueSelector(t), oldSrc: from, newSrc: to, simple: true }) }).catch(() => {});
+      pushAction(() => {   // Ctrl+Z：画面の画像と HTML を元に戻す
+        t.setAttribute('src', rawOld);
+        if (oldSrcset != null) t.setAttribute('srcset', oldSrcset);
+        for (const so of oldSources) pic.insertBefore(so, t);
+        if (applied) setSrc(newRaw, rawOld); else restoreAsk();
+        setStatus('画像の差し替えを元に戻しました。', 'ok');
+      }, () => {           // やり直し：もう一度差し替える
+        t.removeAttribute('srcset'); for (const so of oldSources) so.remove();
+        t.src = up.url;
+        if (applied) setSrc(rawOld, newRaw); else { ask.value = after.ask; chatRefs = after.refs.slice(); refSeq = after.refSeq; renderChatRefs(); }
+        setStatus('画像の差し替えをやり直しました。', 'ok');
+      });
+      updateBoxes();
+      return;
+    }
+    // 新しく置く：落とした所に仮に表示し、指示欄に入れる。要素を選んでいれば、その要素の中に置く
+    const into = selected && !isMulti() && tab === 'element' && !isImgEl(selected) ? selected : null;
+    const box = into || t;
+    const tr = box.getBoundingClientRect();
+    const fx = Math.round((e.clientX - tr.left) / Math.max(1, tr.width) * 100), fy = Math.round((e.clientY - tr.top) / Math.max(1, tr.height) * 100);
+    const pv = document.createElement('img');
+    pv.src = up.url; pv.className = '__dt-dropped';
+    pv.style.cssText = `position:absolute;left:${e.clientX + scrollX}px;top:${e.clientY + scrollY}px;width:240px;max-width:40vw;height:auto;transform:translate(-50%,-50%);outline:2px solid #1f6feb;outline-offset:1px;z-index:2147483000;cursor:move;opacity:.95`;
+    document.body.append(pv);
+    if (!chatRefs.some(r => r.el === box)) addChatRef(box, false, true);
+    // 指示の文。置いた画像を動かすと、位置（左から○%・上から○%）も書き直す
+    const placeText = (x, y) => {
+      const inside = x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom;
+      const b = box.getBoundingClientRect();
+      const px = Math.round((x - b.left) / Math.max(1, b.width) * 100), py = Math.round((y - b.top) / Math.max(1, b.height) * 100);
+      return inside || (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+        ? `の中（左から${px}%・上から${py}%のあたり）に、画像「${up.url}」を置きたい`
+        : `の中に、画像「${up.url}」を置きたい`;
+    };
+    let curText = placeText(e.clientX, e.clientY);
+    insertAtCaret($('.asktext'), curText);
+    pv._onMoved = () => {
+      const r = pv.getBoundingClientRect();
+      const next = placeText(r.left + r.width / 2, r.top + r.height / 2);
+      if (ask.value.includes(curText)) { ask.value = ask.value.replace(curText, next); ask.dispatchEvent(new Event('input')); }
+      curText = next;
+    };
+    // 置いた画像だけを選んだ状態に（ほかの選択は外す。指示欄の【…】はそのまま）
+    selected = null; multiSel = []; scope = 'one';
+    renderAll(); updateBoxes();
+    setStatus('画像を保存して、仮に表示しました。指示欄を確かめて「AI に送る」を押すと、AI がきちんと組み込みます（Ctrl+Z で置く前に戻せます）。', 'ok');
+    const after = { ask: ask.value, refs: chatRefs.slice(), refSeq };
+    pushAction(() => { pv.remove(); restoreAsk(); setStatus('画像を置く前に戻しました。', 'ok'); updateBoxes(); },
+      () => { document.body.append(pv); ask.value = after.ask; chatRefs = after.refs.slice(); refSeq = after.refSeq; renderChatRefs(); setStatus('画像を置き直しました。', 'ok'); updateBoxes(); });
+  }, true);
+
+  // 置いた画像（仮の表示）はドラッグで動かせる。離すと指示欄の位置も書き直す
+  let pvDrag = null;
+  document.addEventListener('mousedown', e => {
+    const p = e.button === 0 && e.target.closest && e.target.closest('.__dt-dropped');
+    if (!p) return;
+    e.preventDefault(); e.stopPropagation();
+    pvDrag = { p, mx: e.clientX, my: e.clientY, l: parseFloat(p.style.left), t: parseFloat(p.style.top), moved: false };
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!pvDrag) return;
+    e.preventDefault(); e.stopPropagation();
+    let dx = e.clientX - pvDrag.mx, dy = e.clientY - pvDrag.my;
+    if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }   // Shift でまっすぐ
+    if (Math.hypot(dx, dy) > 2) pvDrag.moved = true;
+    pvDrag.p.style.left = pvDrag.l + dx + 'px'; pvDrag.p.style.top = pvDrag.t + dy + 'px';
+  }, true);
+  document.addEventListener('mouseup', e => {
+    if (!pvDrag) return;
+    e.preventDefault(); e.stopPropagation();
+    suppressClick = true;   // 離したときのクリックで、ほかの要素を選ばない
+    if (pvDrag.moved && pvDrag.p._onMoved) pvDrag.p._onMoved();
+    pvDrag = null;
+  }, true);
+
   function setSelecting(on) {
     selecting = on;
     requestAnimationFrame(updateBoxes);
@@ -1858,12 +2405,12 @@
     if (els.length) { if (els.length === 1) addChatRef(els[0], false, wasComposing); else addChatRefMany(els, wasComposing); }
   }, true);
   const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
-  const canDrag = e => !editing && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
+  const canDrag = e => !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
     const { x, y } = parseTranslate(ruleFor(media, ctlSel).translate);
-    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel };
+    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: selected.getBoundingClientRect(), el: selected };
   }, true);
   document.addEventListener('mousemove', e => {
     if (!elDrag) return;
@@ -1872,11 +2419,16 @@
     elDrag.moved = true;
     e.preventDefault(); e.stopPropagation();
     hoverBox.style.display = 'none';
-    setTranslate(Math.round(elDrag.x + dx), Math.round(elDrag.y + dy), elDrag.sel);
+    // Shift を押している間は、縦か横のまっすぐだけ（動いた量の大きい方）
+    const lock = e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : '';
+    let nx = Math.round(elDrag.x + (lock === 'y' ? 0 : dx)), ny = Math.round(elDrag.y + (lock === 'x' ? 0 : dy));
+    if (!e.altKey) ({ x: nx, y: ny } = snapMove(nx, ny, lock)); else hideGuides();   // Alt を押している間は吸着しない
+    setTranslate(nx, ny, elDrag.sel);
   }, true);
   document.addEventListener('mouseup', () => {
     if (!elDrag) return;
     if (elDrag.moved) suppressClick = true;
+    hideGuides();
     elDrag = null;
   }, true);
   document.addEventListener('mousemove', e => {
@@ -1888,7 +2440,7 @@
       if (rangeMode) document.documentElement.style.cursor = 'crosshair';
     }
     if (!(selecting || groupAdding || pickingForChat) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
-    const el = e.target;
+    const el = pickAt(e);
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
   const block = e => {
@@ -1916,12 +2468,13 @@
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
-    const el = e.target;
+    const el = pickAt(e);
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     beforeClick = selected;
+    if (el !== selected) pushSel();
     selected = el; scope = 'one'; childTrail = []; multiSel = [];
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
-    // 選んでも選択モードは続ける（続けて別の要素を選び直せる）。終えるのは「選択モード」ボタン／Alt+C／Esc
+    // 選んでも選択モードは続ける（続けて別の要素を選び直せる）。終えるのは「選択モード」ボタン／V／何も選んでいないときの Esc
     hoverBox.style.display = 'none';
     tab = openReq && tab === 'requests' ? tab : 'element';
     const wasComposing = composing();
@@ -1945,16 +2498,29 @@
     if (e.key === 'Escape' && pickingForChat) { setPickingForChat(false); return; }
     if (e.key === 'Escape' && rangeMode) { rangeStart = null; setRangeMode(false); return; }
     if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
-    if (e.key === 'Escape' && selecting) { setSelecting(false); renderAll(); }
-    else if (e.key === 'Escape' && selected && !groupAdding && !rangeMode && !pickingForChat) {
+    if (e.key === 'Escape' && !groupAdding && !rangeMode && !pickingForChat) {
       const a = shadow.activeElement;
-      if (!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) clearSelection();   // 何のモードでもないときの Esc は選択解除
+      const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !(a.tagName === 'TEXTAREA' && lastTypeAt < lastActAt);
+      if ((selected || multiSel.length) && !inField) clearSelection();   // 選んでいれば、まず選択を外す（選択モードはそのまま）
+      else if (selecting) { setSelecting(false); renderAll(); }          // 何も選んでいなければ選択モードを終える
     }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
+    // 指示欄にいても、選んだあと自分で文字を打っていなければ、Ctrl+Z はパネルの「元に戻す」（選んだ所も戻る）
+    const askUntyped = (() => { const a = shadow.activeElement; return a && a.tagName === 'TEXTAREA' && lastTypeAt < lastActAt; })();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && (!typing || askUntyped)) { e.preventDefault(); undo(); }
+    // やり直し：Shift+Cmd+Z（Mac）／Ctrl+Shift+Z・Ctrl+Y（Windows）
+    if ((e.ctrlKey || e.metaKey) && ((e.shiftKey && e.key.toLowerCase() === 'z') || (!e.shiftKey && e.key.toLowerCase() === 'y')) && (!typing || askUntyped)) { e.preventDefault(); redo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
     const altC = e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC';
-    if ((altC || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c')) && !collapsed) { e.preventDefault(); e.stopPropagation(); toggleSelecting(); }
+    // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
+    const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
+    const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
+    if ((vKey || altC || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c')) && !collapsed) { e.preventDefault(); e.stopPropagation(); toggleSelecting(); }
+    // 重なり順：Ctrl+] で前へ・Ctrl+[ で後ろへ（Shift も押すといちばん前／後ろ）
+    if ((e.ctrlKey || e.metaKey) && !typing && tab === 'element' && ctlSel && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      e.preventDefault(); e.stopPropagation();
+      setZ(ctlSel, e.code === 'BracketRight' ? (e.shiftKey ? 'top' : 'up') : (e.shiftKey ? 'bottom' : 'down'));
+    }
   }, true);
   window.addEventListener('scroll', () => requestAnimationFrame(updateBoxes), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });

@@ -10,6 +10,7 @@ GitHub: chiba-prh/design-tuner（公開）。
 - `design-tuner/AI.md` … 導入先プロジェクトの Claude Code / Codex が読む手順書（導入・起動・依頼処理・統合・更新）。導入時に作業フォルダの CLAUDE.md / AGENTS.md へルールのブロックを追記させる。
 - `design-tuner/fonts.json` … パネルのフォント候補（Google Fonts は weight 指定を正確に。存在しない weight を書くと 400 エラーになる）。
 - `demo/` … 動作確認用の見本 LP。
+- `dev/share-tool.mjs` … 開発中のパネルを別の PC の design-tuner へ届ける（配布物には入れない）。`node dev/share-tool.mjs user@host` で SSH の逆トンネルを張り、相手は `server.mjs --tool-from http://127.0.0.1:5199` で起動。こちらで tuner.js を保存すると相手のパネルが自動で入れ替わる。
 
 ## 設計の決めごと
 - トークンは最初のトップレベル `:root {}` だけを書き換える（値だけ置換して書式・コメントは保持）。同じ行のコメント＝ラベル、単独行のコメント＝グループ見出し。
