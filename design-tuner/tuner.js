@@ -219,6 +219,7 @@
         <button data-tab="group">グループ</button>
         <button data-tab="requests">AIへの依頼</button>
       </nav>
+      <div class="toolbar"></div>
       <main></main>
       <footer>
         <div class="ask">
@@ -308,6 +309,9 @@
     .hint{color:#57606a;line-height:1.6;margin:4px 0}
     .warn{color:#9a6700;background:#fff8c5;border:1px solid #eedc82;border-radius:6px;padding:6px 8px;line-height:1.5;margin:6px 0}
     .pick{width:100%;margin-bottom:8px}
+    .toolbar{padding:8px 12px 0;border-bottom:1px solid #f0f2f4}
+    .toolbar .tool{margin:0 0 8px}
+    .inspect kbd{font:10px Consolas,monospace;border:1px solid currentColor;border-radius:4px;padding:0 4px;opacity:.7;margin-left:2px}
     .gboxes{position:fixed;inset:0;pointer-events:none}
     .gbox{position:fixed;outline:2px solid var(--gc);background:color-mix(in srgb,var(--gc) 16%,transparent);border-radius:2px}
     .gbox span{position:absolute;left:-2px;top:-20px;background:var(--gc);color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
@@ -486,6 +490,7 @@
   function renderAll() {
     for (const b of shadow.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
     main.innerHTML = '';
+    const tb = $('.toolbar'); tb.innerHTML = ''; tb.append(inspectTool());
     if (tab === 'tokens') renderTokens();
     else if (tab === 'element') renderElement();
     else if (tab === 'group') renderGroups();
@@ -587,9 +592,9 @@
     '<path d="M8 8l6.5 2.4-2.9 1.2-1.2 2.9z" fill="currentColor" stroke-linejoin="round"/></svg>';
   function inspectTool() {
     return h('div', { class: 'tool' },
-      h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
-        h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
-      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : 'Ctrl+Shift+C')));
+      h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Alt+C で切り替え）', onclick: () => toggleSelecting() },
+        h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'Alt+C')),
+      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   function toggleSelecting(on = !selecting) {
     if (on) setGroupAdding(false);
@@ -605,8 +610,7 @@
         `AI に「design-tuner を導入して」と頼むと、今のCSSから自動で作ってくれます。` }));
       return;
     }
-    main.append(h('p', { class: 'hint' }, 'サイト全体で共通の値です。変えると、その値を使っている所がすべて変わります。'));
-    main.append(inspectTool());
+
     // まとまりごとに開け閉めできる。フォントだけのまとまりは最初はたたむ（開け閉めの状態は覚えておく）
     let openState = {};
     try { openState = JSON.parse(localStorage.getItem(LS + 'groups') || '{}'); } catch {}
@@ -830,7 +834,7 @@
       h('span', { class: 'mvico' }, '✥'), moving ? '移動 ON（ドラッグ・←→↑↓で動かす）' : '移動');
   }
   function renderElement() {
-    main.append(inspectTool());
+
     if (!selected) {
       main.append(h('p', { class: 'hint' }, 'ページ上で調整したい文字やブロックをクリックしてください。リンクやボタンも、選択モード中は押しても移動しません。'));
       return;
@@ -1534,7 +1538,8 @@
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c' && !collapsed) { e.preventDefault(); toggleSelecting(); }
+    const altC = e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC';
+    if ((altC || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c')) && !collapsed) { e.preventDefault(); e.stopPropagation(); toggleSelecting(); }
   }, true);
   window.addEventListener('scroll', () => requestAnimationFrame(updateBoxes), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });
