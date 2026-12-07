@@ -18,3 +18,6 @@ GitHub: chiba-prh/design-tuner（公開）。
 
 ## テスト
 `demo/` と `design-tuner/` をスクラッチにコピーして `node design-tuner/server.mjs --no-open` → Chrome で確認。保存→再読み込みで値が戻るか、`tuner.css` の往復（保存→/state）が一致するかを見る。
+
+## 今後やること
+- デザイナーさん向けの「アニメーション付きの機能解説ページ」を作る（2026-12-07 決定）。載せる機能は `docs/features.md` にためている（★ は必ず入れる）。新しい機能を作ったら、そこにも1行足す。
