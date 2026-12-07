@@ -408,6 +408,8 @@
     .bub .who{font-size:10px;color:#57606a;margin-bottom:2px}
     .typing{align-self:flex-start;color:#0969da;font-size:11px}
     .badge.st-ack{background:#f3f0ff;color:#8250df}
+    .badge.st-wait{background:#eaeef2;color:#57606a}
+    .waiting{color:#8c959f;font-size:11px;margin-top:3px}
     .badge.st-doing,.badge.st-ack{animation:dtpulse 1.4s ease-in-out infinite}
     @keyframes dtpulse{0%,100%{opacity:1}50%{opacity:.45}}
     .req.busy{border-color:#c8b6ff;background:#fbf9ff}
@@ -1306,12 +1308,17 @@
 
   // ---------- 依頼タブ ----------
   // 依頼の状態：未対応 → 修正中（AI が作業中）→ 完了。AI から質問があるときは「確認待ち」
-  const STATUS = { open: '未対応', ack: '受付済み', doing: '修正中', question: '確認待ち', done: '完了' };
+  const STATUS = { open: '未対応', ack: '受付済み', wait: '順番待ち', doing: '修正中', question: '確認待ち', done: '完了' };
   // 見張りの AI が受け取った（ackAt が最後のデザイナーさんの発言より新しい）未対応の依頼は「受付済み」として見せる
   const lastDesignerAt = r => ((r.messages || []).filter(m => m.from === 'designer').slice(-1)[0] || {}).at || r.at;
-  const viewStatus = r => (r.status === 'open' && r.ackAt && r.ackAt >= lastDesignerAt(r)) ? 'ack' : (r.status || 'open');
+  const viewStatus = r => {
+    if (r.status === 'open' && r.ackAt && r.ackAt >= lastDesignerAt(r)) return requests.some(x => x !== r && x.status === 'doing') ? 'wait' : 'ack';   // AI は1件ずつ。ほかを作業中なら順番待ち
+    if (r.status === 'open' && requests.some(x => x !== r && x.status === 'doing')) return 'wait';
+    return r.status || 'open';
+  };
   const workingLine = st => st === 'doing' ? h('div', { class: 'working' }, h('i', { class: 'spin' }), 'AI が作業しています', h('span', { class: 'dots' }))
-    : st === 'ack' ? h('div', { class: 'working' }, h('i', { class: 'spin' }), 'AI が確認しています', h('span', { class: 'dots' })) : null;
+    : st === 'ack' ? h('div', { class: 'working' }, h('i', { class: 'spin' }), 'AI が確認しています', h('span', { class: 'dots' }))
+    : st === 'wait' ? h('div', { class: 'waiting' }, '前の依頼が終わったら始めます') : null;
   let openReq = null;          // 開いているスレッドの id
   const drafts = {};           // 書きかけの文章
   let seen = {};
@@ -1574,7 +1581,7 @@
       main.append(h('h4', {}, 'AIへの依頼'));
     }
     if (!requests.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
-    const order = { question: 0, doing: 1, ack: 1, open: 2, done: 3 };
+    const order = { question: 0, doing: 1, ack: 1, wait: 2, open: 2, done: 3 };
     const list = [...requests].sort((x, y) => (order[viewStatus(x)] ?? 2) - (order[viewStatus(y)] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
     for (const q of list) {
       const last = (q.messages || []).slice(-1)[0];
