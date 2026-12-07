@@ -635,8 +635,15 @@
     $('.rangebox').style.display = 'none';
     renderAll();
   }
-  const isContent = el => MEDIA_TAGS.test(el.tagName) || /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL)$/.test(el.tagName) ||
-    [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+  // 範囲選択の対象は「画像」と「テキスト」だけ（セクションや大きなブロックは選ばない。大きなまとまりは親要素を選ぶで）
+  const RANGE_MEDIA = /^(IMG|SVG|VIDEO|CANVAS|IFRAME)$/i;
+  const BLOCKY = 'img, picture, svg, video, canvas, iframe, section, article, header, footer, nav, main, aside, div, figure, ul, ol, dl, table, form';
+  const isContent = el => {
+    if (RANGE_MEDIA.test(el.tagName)) return true;
+    if (el.closest('svg') && el.tagName.toUpperCase() !== 'SVG') return false;   // SVG の中の部品は選ばない（SVG 全体で）
+    const ownText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    return ownText && !el.querySelector(BLOCKY);
+  };
   function pickInRect(x1, y1, x2, y2) {
     const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
     const hits = [];
@@ -646,6 +653,7 @@
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       if (r.right < L || r.left > R || r.bottom < T || r.top > B) continue;   // 当たっていない
+      if (r.width * r.height > window.innerWidth * window.innerHeight * 0.5) continue;   // 画面の半分を超える大きな要素は選ばない
       const cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
       hits.push(el);
