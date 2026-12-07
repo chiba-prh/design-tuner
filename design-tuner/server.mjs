@@ -185,9 +185,24 @@ function parseOverrides(css) {
   return rules;
 }
 function googleImportUrl(f) { return `https://fonts.googleapis.com/css2?family=${f.google}&display=swap`; }
-function usedGoogleFonts(texts, fonts) {
+// サイトの HTML / JS がすでに読み込んでいる Google Fonts（family=Name）は足さない（重複読み込みでページが重くなるため）
+async function alreadyLoadedFamilies() {
+  const out = new Set();
+  const files = [];
+  for (const dir of [ROOT, path.join(ROOT, 'js')]) {
+    try { for (const f of await fsp.readdir(dir)) if (/\.(html?|js)$/i.test(f)) files.push(path.join(dir, f)); } catch {}
+  }
+  for (const f of files) {
+    const text = await readText(f) || '';
+    for (const m of text.matchAll(/fonts\.googleapis\.com\/css2?\?[^"'`\s)]+/g)) {
+      for (const fam of m[0].matchAll(/family=([^:&]+)/g)) out.add(decodeURIComponent(fam[1].replace(/\+/g, ' ')));
+    }
+  }
+  return out;
+}
+function usedGoogleFonts(texts, fonts, skip = new Set()) {
   const all = texts.join('\n');
-  return fonts.filter(f => f.google && all.includes(f.family));
+  return fonts.filter(f => f.google && all.includes(f.family) && !skip.has(f.family));
 }
 function rulesToCss(rules, bp) {
   const block = (sel, decls, indent) => {
@@ -204,9 +219,9 @@ function rulesToCss(rules, bp) {
   }
   return out;
 }
-function buildOverridesFile(rules, bp, fonts, tokenTexts) {
+function buildOverridesFile(rules, bp, fonts, tokenTexts, skip) {
   const body = rulesToCss(rules, bp);
-  const gf = usedGoogleFonts([body, ...tokenTexts], fonts);
+  const gf = usedGoogleFonts([body, ...tokenTexts], fonts, skip);
   const imports = gf.map(f => `@import url("${googleImportUrl(f)}");`).join('\n');
   return [
     imports,
@@ -267,7 +282,7 @@ async function handleApi(req, res, pathname) {
     const rules = body.rules || { all: {}, sp: {}, pc: {} };
     await fsp.mkdir(path.dirname(overridesPath), { recursive: true });
     await backup(overridesPath);
-    await fsp.writeFile(overridesPath, buildOverridesFile(rules, config.breakpoint, fonts, [tokensCss || '']), 'utf8');
+    await fsp.writeFile(overridesPath, buildOverridesFile(rules, config.breakpoint, fonts, [tokensCss || ''], await alreadyLoadedFamilies()), 'utf8');
     if (Array.isArray(body.changes) && body.changes.length) {
       const logPath = path.join(DATA_DIR, 'changes.json');
       const log = await readJson(logPath, []);

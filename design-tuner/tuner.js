@@ -24,7 +24,7 @@
   let media = 'all';          // all | sp | pc
   let selecting = false;
   let tab = 'tokens';
-  let side = localStorage.getItem(LS + 'side') || 'right';
+  let side = localStorage.getItem(LS + 'side') || 'left';
   let collapsed = localStorage.getItem(LS + 'collapsed') === '1';
 
   // ---------- ユーティリティ ----------
@@ -68,11 +68,13 @@
   }
   const parseNum = v => { const m = String(v).trim().match(/^(-?\d*\.?\d+)([a-z%]*)$/i); return m ? { n: parseFloat(m[1]), u: m[2] } : null; };
   const round = n => Math.round(n * 1000) / 1000;
-  const stepFor = u => (/r?em/.test(u) || u === '') ? 0.05 : 1;
-  const maxFor = u => u === 'px' ? 200 : /r?em/.test(u) ? 10 : u === '' ? 4 : 100;
+  const stepFor = (u, n = 1) => /r?em/.test(u) ? (Math.abs(n) < 1 ? 0.01 : 0.05) : u === '' ? (Math.abs(n) >= 10 ? 1 : 0.05) : 1;
+  const maxFor = (u, n = 1) => u === 'px' ? 200 : /r?em/.test(u) ? (Math.abs(n) < 1 ? 1 : 10) : u === '' ? (Math.abs(n) >= 10 ? Math.max(200, n * 2) : 4) : 100;
 
   // ---------- 要素のセレクタ ----------
-  const okClass = c => c && !/[:/\[\]()!@.#%]/.test(c) && !c.startsWith('__dt');
+  // JS が付け外しする状態のクラス（is-visible / js-fade / active など）はセレクタに使わない（再読み込みで外れるため）
+  const STATE_CLASS = /^(is|has|js|u-is|swiper|slick|aos|wow|animate)[-_]|^(active|current|open|opened|show|shown|visible|hidden|selected|focus|hover|loaded|fixed|sticky|scrolled|animated|in-view|inview)$/i;
+  const okClass = c => c && !/[:/\[\]()!@.#%]/.test(c) && !c.startsWith('__dt') && !STATE_CLASS.test(c);
   const classesOf = el => [...el.classList].filter(okClass).slice(0, 3);
   const simple = el => el.tagName.toLowerCase() + classesOf(el).map(c => '.' + CSS.escape(c)).join('');
   const count = sel => { try { return document.querySelectorAll(sel).length; } catch { return 0; } };
@@ -322,8 +324,8 @@
     const syncRange = () => {
       const p = parseNum(text.value);
       const unit = p ? p.u : (opt.unit ?? 'px');
-      const step = opt.step ?? stepFor(unit);
-      const max = opt.max ?? maxFor(unit);
+      const step = opt.step ?? stepFor(unit, p ? p.n : 1);
+      const max = opt.max ?? maxFor(unit, p ? p.n : 1);
       range.min = Math.min(opt.min ?? 0, p ? p.n : 0); range.max = Math.max(max, p ? p.n : 0); range.step = step;
       range.disabled = !p;
       if (p) range.value = p.n;
@@ -335,7 +337,7 @@
       const p = parseNum(text.value);
       if (!p) return;
       e.preventDefault();
-      const base = opt.step ?? stepFor(p.u);
+      const base = opt.step ?? stepFor(p.u, p.n);
       const d = (e.key === 'ArrowUp' ? 1 : -1) * base * (e.shiftKey ? 10 : 1);
       text.value = round(p.n + d) + (p.u || opt.unit || '');
       onChange(text.value); syncRange();
@@ -400,7 +402,7 @@
       const cur = tokenValues[t.name];
       const input = type === 'color' ? colorInput(cur, set)
         : type === 'font' ? fontInput(cur, set)
-        : type === 'length' || type === 'number' ? lengthInput(cur, set, type === 'number' ? { step: 0.05, max: 4, unit: '' } : {})
+        : type === 'length' || type === 'number' ? lengthInput(cur, set, type === 'number' ? { unit: '' } : {})
         : (() => { const i = h('input', { type: 'text', value: cur }); i.onchange = () => set(i.value.trim()); const w = h('div', { class: 'in' }, i); w.setValue = v => i.value = v; return w; })();
       const reset = h('button', { class: 'reset', title: '保存済みの値に戻す', onclick: () => { set(savedTokens[t.name]); input.setValue(savedTokens[t.name]); } }, '↺');
       row.append(h('div', { class: 'lab' }, t.label || t.name, t.label ? h('small', {}, t.name) : null), h('div', { class: 'in' }, input), reset);
@@ -474,6 +476,9 @@
         h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l)));
     opts.append(segScope, segMedia);
     main.append(opts);
+    const ownText = [...selected.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!ownText && selected.children.length && (selected.textContent || '').trim())
+      main.append(h('div', { class: 'warn' }, '文字はこの要素の中の別の要素に入っています。文字の大きさや色を変えても見た目が変わらないときは、文字を直接クリックして選んでください。'));
     const vw = window.innerWidth;
     if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
     if (media === 'pc' && vw < bp()) main.append(h('div', { class: 'warn' }, `「PCだけ」の調整は画面幅 ${bp()}px 以上で見えます。`));
