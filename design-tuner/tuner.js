@@ -1597,17 +1597,48 @@
   let lastReqJson = '';
   let aiAuto = false, loadedMtimes = '';
   // 再読み込みしても、開いていたタブ・スレッド・スクロール位置を戻す
+  // 打ち込み中の文字・【…】の印・カーソル位置も覚えて戻す。キーを打っている最中（1.5秒以内）は待ってから読み込み直す
+  let lastTypeAt = 0;
+  shadow.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') lastTypeAt = Date.now(); }, true);
   function autoReload(msg) {
     setStatus(msg, 'ok');
-    try { sessionStorage.setItem(LS + 'restore', JSON.stringify({ tab, openReq, y: window.scrollY, at: Date.now() })); } catch {}
-    setTimeout(() => location.reload(), 1200);
+    const go = () => {
+      if (Date.now() - lastTypeAt < 1500) { setTimeout(go, 800); return; }   // 打っている最中は待つ
+      const ask = $('.asktext');
+      const a = shadow.activeElement;
+      const thread = $('main textarea');
+      if (thread && openReq) drafts[openReq] = thread.value;
+      const state = { tab, openReq, y: window.scrollY, at: Date.now(),
+        ask: ask.value, drafts,
+        focus: a === ask ? 'ask' : (a && a === thread ? 'thread' : ''), caret: a && a.tagName === 'TEXTAREA' ? [a.selectionStart, a.selectionEnd] : null,
+        refs: chatRefs.map(r => ({ n: r.n, selector: r.selector, mark: r.mark, desc: r.desc, many: !!r.els })) };
+      try { sessionStorage.setItem(LS + 'restore', JSON.stringify(state)); } catch {}
+      location.reload();
+    };
+    setTimeout(go, 1200);
   }
   function restoreAfterReload() {
     let r = null;
     try { r = JSON.parse(sessionStorage.getItem(LS + 'restore') || 'null'); sessionStorage.removeItem(LS + 'restore'); } catch {}
     if (!r || Date.now() - r.at > 60000) return;
     tab = r.tab || tab; openReq = r.openReq || null;
-    setTimeout(() => { window.scrollTo(0, r.y || 0); setStatus('AI の作業を反映しました。', 'ok'); }, 400);
+    // 打ち込み中だった文字と【…】の印を戻す
+    if (r.ask) $('.asktext').value = r.ask;
+    Object.assign(drafts, r.drafts || {});
+    for (const x of r.refs || []) {
+      let els = [];
+      try { els = [...document.querySelectorAll(x.selector)]; } catch {}
+      if (!els.length) continue;
+      chatRefs.push({ n: x.n, selector: x.selector, mark: x.mark, desc: x.desc, el: els[0], ...(x.many ? { els } : {}) });
+      refSeq = Math.max(refSeq, x.n);
+    }
+    setTimeout(() => {
+      window.scrollTo(0, r.y || 0);
+      renderChatRefs(); updateBoxes();
+      const ta = r.focus === 'ask' ? $('.asktext') : r.focus === 'thread' ? $('main textarea') : null;
+      if (ta) { ta.focus(); if (r.caret) { ta.selectionStart = r.caret[0]; ta.selectionEnd = r.caret[1]; } }
+      setStatus('AI の作業を反映しました。', 'ok');
+    }, 400);
   }
   function showReloadNotice(msg) {
     const st = $('.status');
