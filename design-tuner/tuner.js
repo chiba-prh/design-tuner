@@ -237,6 +237,7 @@
   function PANEL_CSS() {
     return `
     :host{all:initial}
+    .panel,.fab,.box,.gboxes,.sel-margin,.sel-padding{-webkit-user-modify:read-only}
     *{box-sizing:border-box;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif}
     .panel{position:fixed;top:10px;bottom:68px;width:340px;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;
       box-shadow:0 10px 30px rgba(0,0,0,.18);display:flex;flex-direction:column;pointer-events:auto;font-size:12px;overflow:hidden}
@@ -387,6 +388,11 @@
     `;
   }
 
+  // パネルの入力欄で文字を打っている間は、ページ側（他の拡張機能のショートカットなど）から「入力中」と分かるようにする。
+  // Shadow DOM の中の入力欄は外から見えず、1文字ショートカットの拡張機能などにキーを横取りされるため（例：e で新しいタブ）。
+  const isField = el => el && (/^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && !/^(range|color|checkbox|radio|button)$/.test(el.type)));
+  shadow.addEventListener('focusin', e => { if (isField(e.target)) hostEl.setAttribute('contenteditable', 'true'); });
+  shadow.addEventListener('focusout', () => hostEl.removeAttribute('contenteditable'));
   const panel = $('.panel');
   const main = $('main');
   // ドラッグで動かした位置（無ければ左右の端に寄せる）
