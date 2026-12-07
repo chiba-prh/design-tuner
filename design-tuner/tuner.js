@@ -109,6 +109,26 @@
     return cls.length ? simple(el) : null;
   }
   const scopeGroup = () => scope.startsWith('g:') ? (groups.find(g => 'g:' + g.id === scope && g.members.length) || null) : null;
+  // 要素を人が読める言葉で表す（セレクタはマウスを当てたときだけ出す）
+  const KIND = { H1: '見出し', H2: '見出し', H3: '小見出し', H4: '小見出し', H5: '小見出し', H6: '小見出し', P: '文章', SPAN: '文字の一部',
+    A: 'リンク', BUTTON: 'ボタン', IMG: '画像', PICTURE: '画像', SVG: '図形', VIDEO: '動画', LI: 'リストの項目', UL: 'リスト', OL: 'リスト',
+    SECTION: 'セクション', HEADER: 'ヘッダー', FOOTER: 'フッター', NAV: 'メニュー', ASIDE: '補足', FIGURE: '図', FIGCAPTION: '図の説明',
+    DIV: 'ブロック', ARTICLE: 'まとまり', DL: 'リスト', DT: '項目名', DD: '項目の中身', TABLE: '表', FORM: 'フォーム', INPUT: '入力欄',
+    LABEL: 'ラベル', SMALL: '小さい文字', STRONG: '太字', B: '太字', EM: '強調', MAIN: 'ページ本文', TIME: '日付', BLOCKQUOTE: '引用' };
+  const kindOf = el => KIND[el.tagName.toUpperCase()] || el.tagName.toLowerCase();
+  const snippetOf = (el, n = 24) => {
+    const t = (el.getAttribute('alt') || el.querySelector?.('img[alt]')?.getAttribute('alt') || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return t.length > n ? t.slice(0, n) + '…' : t;
+  };
+  const describe = el => { const t = snippetOf(el); return t ? `${kindOf(el)}「${t}」` : kindOf(el); };
+  function placeOf(el) {
+    const sec = el.parentElement && el.parentElement.closest('section, header, footer, nav, aside');
+    if (!sec) return 'ページ全体の中';
+    const head = sec.querySelector('h1, h2, h3');
+    const name = ((head && head.textContent) || sec.id || '').replace(/\s+/g, ' ').trim();
+    return `${kindOf(sec)}${name ? `「${name.length > 20 ? name.slice(0, 20) + '…' : name}」` : ''}の中`;
+  }
+  const describeSel = sel => { try { const el = document.querySelector(sel); return el ? describe(el) : '（このページには見つかりません）'; } catch { return sel; } };
   const currentSelector = () => {
     if (!selected) return null;
     const g = scopeGroup();
@@ -290,7 +310,8 @@
     .gaddsel{width:100%;color:#57606a}
     .gnote{color:var(--gc);font-weight:700;display:flex;align-items:center;gap:4px}
     .gmem{display:flex;align-items:center;gap:6px;padding:3px 0;border-top:1px dashed #eaeef2}
-    .gmem code{flex:1;min-width:0;font-family:Consolas,monospace;font-size:11px;color:#0550ae;word-break:break-all}
+    .gmem .mname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .info .place{color:#57606a;font-size:11px}
     details.grp{border-top:1px solid #eaeef2}
     details.grp>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;padding:8px 0 6px;font-size:11px;color:#57606a;letter-spacing:.05em;user-select:none}
     details.grp>summary::-webkit-details-marker{display:none}
@@ -304,14 +325,20 @@
     .gprev.sw i{display:block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.15)}
     details.grp[open] .gprev.sw{display:none}
     .tool{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
-    .inspect{display:inline-flex;align-items:center;gap:6px;border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;color:#1f2328}
+    .movebtn{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #d0d7de;background:#fff;border-radius:8px;padding:9px 10px;margin:0 0 10px;cursor:pointer;font-size:13px;font-weight:700;color:#1f2328}
+    .movebtn:hover{background:#f3f4f6}
+    .movebtn .mvico{font-size:16px;line-height:1;color:#57606a}
+    .movebtn.on{background:#1f6feb;border-color:#1f6feb;color:#fff}.movebtn.on .mvico{color:#fff}
+    .inspect{white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;color:#1f2328}
     .inspect:hover{background:#f3f4f6}
     .inspect .ico{display:inline-flex;color:#57606a}
     .inspect.on{background:#e8f0fe;border-color:#1f6feb;color:#1f6feb;font-weight:700}
     .inspect.on .ico{color:#1f6feb}
     .toolhint{color:#8c959f;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
     .nav2{display:flex;gap:6px;margin-bottom:6px}.nav2 .btn{flex:1;white-space:nowrap}
-    .ename{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ename{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:18px}
+    .info .selcode{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:15px;height:30px}
+    .info .gnote.selcode{display:flex;align-items:flex-start}
     .pick.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .opts{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
     textarea{width:100%;min-height:64px;resize:vertical}
@@ -515,12 +542,11 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
-      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・選んだ要素はドラッグで動かせる／Escで終了' : 'Ctrl+Shift+C'));
+      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・ダブルクリックで文章を書き換え／Escで終了' : 'Ctrl+Shift+C'));
   }
   function toggleSelecting(on = !selecting) {
     if (on) setGroupAdding(false);
     setSelecting(on);
-    if (on) moving = false;
     renderAll();
   }
 
@@ -651,7 +677,7 @@
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
     return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
-      '選択モード中は、選んだ要素をドラッグで動かせます。←→↑↓キーで1px（Shiftで10px）。'));
+      '上の「移動」を ON にすると、選んだ要素をドラッグや←→↑↓キー（Shiftで10px）で動かせます。'));
   }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
@@ -736,13 +762,19 @@
     const items = [];
     for (const [s, r] of Object.entries(rules[media])) for (const a of r.__auto || []) if (a.src === sel) items.push([s, a.props.map(p => `${p}: ${r[p]}`).join(' / ')]);
     if (items.length) box.append(h('div', { class: 'info' }, h('b', {}, '幅を広げるため、自動で付けた指定'),
-      ...items.map(([s, t]) => h('div', {}, h('code', {}, s), ' … ', t)),
+      ...items.map(([s, t]) => h('div', {}, h('span', { title: s }, describeSel(s)), ' … ', t)),
       h('div', { class: 'hint' }, 'AI が本体CSSに統合するとき、この意図に合う形に整えます。')));
     if (autoWarn) { box.append(h('div', { class: 'warn' }, autoWarn)); autoWarn = ''; }
   }
 
+  function moveTool() {
+    return h('button', { class: 'movebtn' + (moving ? ' on' : ''), title: '選んだ要素をドラッグや←→↑↓キー（Shiftで10px）で動かす',
+      onclick: () => { moving = !moving; renderAll(); } },
+      h('span', { class: 'mvico' }, '✥'), moving ? '移動 ON（ドラッグ・←→↑↓で動かす）' : '移動');
+  }
   function renderElement() {
     main.append(inspectTool());
+    main.append(moveTool());
     if (!selected) {
       main.append(h('p', { class: 'hint' }, 'ページ上で調整したい文字やブロックをクリックしてください。リンクやボタンも、選択モード中は押しても移動しません。'));
       return;
@@ -757,9 +789,10 @@
         h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'),
         h('button', { class: 'btn', disabled: !childOf(selected), title: childOf(selected) ? simple(childOf(selected)) : '中に要素がありません',
           onclick: () => selectChild() }, '↓ 子要素を選ぶ')),
-      h('div', { class: 'ename' }, h('b', {}, selected.tagName.toLowerCase()), ' ', (selected.textContent || '').trim().slice(0, 24)),
-      scopeGroup() ? h('div', { class: 'gnote', style: `--gc:${scopeGroup().color}` }, h('i', { class: 'gdot' }), ` グループ「${scopeGroup().name}」の ${scopeGroup().members.length}個をまとめて調整中`)
-        : h('code', {}, sel)));
+      h('div', { class: 'ename', title: sel }, h('b', {}, kindOf(selected)), snippetOf(selected) ? `「${snippetOf(selected)}」` : ''),
+      // 高さを2行に固定（押すたびに下のボタンの位置が変わらないように）。全文はマウスを当てると出る
+      scopeGroup() ? h('div', { class: 'gnote selcode', style: `--gc:${scopeGroup().color}` }, h('i', { class: 'gdot' }), ` グループ「${scopeGroup().name}」の ${scopeGroup().members.length}個をまとめて調整中`)
+        : h('div', { class: 'selcode place', title: sel }, placeOf(selected))));
 
     const opts = h('div', { class: 'opts' });
     const segScope = h('div', { class: 'seg' },
@@ -1021,7 +1054,7 @@
       h('button', { class: 'btn gpick' + (groupAdding ? ' on' : ''), onclick: () => { setGroupAdding(!groupAdding); renderAll(); } },
         groupAdding ? '要素を追加・外す ON（Escで終了）' : '要素を追加・外す'),
       h('div', { class: 'hint' }, 'ページ上の要素をクリックで追加、もう一度クリックで外します。Shift＋クリックで「同じ種類すべて」を追加。'),
-      ...g.members.map(m => h('div', { class: 'gmem' }, h('code', {}, m), h('span', { class: 'gcount' }, `${count(m)}個`),
+      ...g.members.map(m => h('div', { class: 'gmem' }, h('span', { class: 'mname', title: m }, describeSel(m)), h('span', { class: 'gcount' }, `${count(m)}個`),
         h('button', { class: 'gdel', title: 'グループから外す', onclick: () => changeMembers(g, list => list.splice(list.indexOf(m), 1)) }, '×')))));
     if (!g.members.length) return;
     const ref = g.members.map(m => { try { return document.querySelector(m); } catch { return null; } }).find(Boolean);
@@ -1031,12 +1064,94 @@
     renderControls(groupSelector(g), ref, { group: g, label: `グループ「${g.name}」（${g.members.length}個）` });
   }
 
+  // ---------- 文章の書き換え（選択モード中に、選んだ要素をダブルクリック） ----------
+  // 確定すると server が HTML の中から元の文章を探し、1か所だけなら HTML を直接書き換える。見つからなければ data/texts.json に記録（AI が反映）
+  let editing = null;
+  let beforeClick = null;
+  let texts = [];
+  const pagePath = () => location.pathname.endsWith('/') ? location.pathname + 'index.html' : location.pathname;
+  function ensureEditStyle() {
+    if (document.getElementById('__dt-edit-style')) return;
+    const st = document.createElement('style');
+    st.id = '__dt-edit-style';
+    st.textContent = '.__dt-editing{outline:2px dashed #2f9e44!important;outline-offset:3px!important;cursor:text!important;background:rgba(47,158,68,.06)!important}';
+    document.head.append(st);
+  }
+  function startEdit(el) {
+    if (!el || isNoText(el) || !(el.textContent || '').trim()) { setStatus('この要素には文章がありません。', 'err'); return; }
+    if (!requireAuthor()) return;
+    ensureEditStyle();
+    editing = { el, oldHTML: el.innerHTML, oldText: el.innerText, sel: uniqueSelector(el) };
+    el.setAttribute('contenteditable', 'true');
+    el.classList.add('__dt-editing');
+    el.focus();
+    el.addEventListener('keydown', onEditKey, true);
+    el.addEventListener('blur', commitEdit, { once: true });
+    setStatus('文章を編集中：Enterで確定／Shift+Enterで改行／Escで取り消し');
+  }
+  function onEditKey(e) {
+    if (!editing) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); editing.el.blur(); }
+    else if (e.key === 'Escape') { e.preventDefault(); editing.cancel = true; editing.el.blur(); }
+    e.stopPropagation();
+  }
+  async function commitEdit() {
+    const ed = editing;
+    editing = null;
+    if (!ed) return;
+    const el = ed.el;
+    el.removeEventListener('keydown', onEditKey, true);
+    el.removeAttribute('contenteditable');
+    el.classList.remove('__dt-editing');
+    if (ed.cancel) { el.innerHTML = ed.oldHTML; setStatus('文章の書き換えを取り消しました。'); updateBoxes(); return; }
+    if (el.innerHTML === ed.oldHTML) { setStatus(''); return; }
+    try {
+      const res = await fetch(API + '/__tuner/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        author: authorInput.value.trim(), page: pagePath(), selector: ed.sel,
+        oldHTML: ed.oldHTML, newHTML: el.innerHTML, oldText: ed.oldText, newText: el.innerText,
+      }) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || res.status);
+      if (j.applied) setStatus('文章を HTML に書き込みました。', 'ok');
+      else {
+        texts.push(j.item);
+        setStatus('文章の書き換えを記録しました（HTML の作りが複雑なため、AI が反映します）。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+      }
+    } catch (e) { setStatus('文章の保存に失敗しました: ' + e.message, 'err'); }
+    updateBoxes();
+    if (tab === 'requests') renderAll();
+  }
+  // まだ HTML に入っていない書き換え（AI 待ち）を、画面には反映して見せる
+  function applyPendingTexts() {
+    for (const t of texts) {
+      if (t.status !== 'open' || t.page !== pagePath()) continue;
+      try { const el = document.querySelector(t.selector); if (el && el.innerHTML === t.oldHTML) el.innerHTML = t.newHTML; } catch {}
+    }
+  }
+  document.addEventListener('dblclick', e => {
+    if (!selecting || tab !== 'element' || inPanel(e) || editing) return;
+    e.preventDefault(); e.stopPropagation();
+    // ダブルクリックの1回目で中の要素が選ばれ直すので、その前に選んでいた要素（中をクリックした場合）を編集する
+    let target = selected;
+    if (beforeClick && beforeClick !== selected && beforeClick.contains(e.target)) { selected = beforeClick; renderAll(); updateBoxes(); target = beforeClick; }
+    startEdit(target);
+  }, true);
+
   // ---------- 依頼タブ ----------
   function renderRequests() {
     main.append(inspectTool());
     main.append(h('p', { class: 'hint', html:
       'パネルで変えられないこと（文章・レイアウト・画像の差し替えなど）を AI に頼むための箱です。<br>' +
       '要素タブで要素を選んで依頼を書き、Claude / Codex に<b>「design-tuner の依頼を処理して」</b>と伝えてください。' }));
+    const pend = texts.filter(t => t.status === 'open');
+    if (pend.length) {
+      main.append(h('h4', {}, `文章の書き換え（AI の反映待ち ${pend.length}件）`));
+      for (const t of [...pend].reverse()) main.append(h('div', { class: 'req' },
+        h('div', {}, h('span', { class: 'badge' }, '未反映'), t.newText),
+        h('div', { class: 'meta' }, `元：${t.oldText.slice(0, 60)}`),
+        h('div', { class: 'meta' }, `${t.author || ''}さん ・ ${new Date(t.at).toLocaleString()} ・ ${t.page}`)));
+      main.append(h('h4', {}, 'AIへの依頼'));
+    }
     if (!requests.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
     for (const r of [...requests].reverse()) {
       main.append(h('div', { class: 'req' + (r.status === 'done' ? ' done' : '') },
@@ -1075,7 +1190,7 @@
     drawGroupBoxes();
     if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
-    selBox.querySelector('.tag').textContent = simple(selected);
+    selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
     const cs = getComputedStyle(selected);
     const px = k => parseFloat(cs[k]) || 0;
@@ -1093,9 +1208,10 @@
   }
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
-  const canDrag = e => selecting && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
+  const canDrag = e => !editing && moving && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
+    e.preventDefault();   // 文字が選択されないように
     const { x, y } = parseTranslate(ruleFor(media, ctlSel).translate);
     elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel };
   }, true);
@@ -1115,12 +1231,15 @@
   }, true);
   document.addEventListener('mousemove', e => {
     if (elDrag) return;
-    if (selecting && !inPanel(e)) document.documentElement.style.cursor = canDrag(e) ? 'move' : 'crosshair';
+    if (!inPanel(e) && (selecting || moving)) document.documentElement.style.cursor = canDrag(e) ? 'move' : (selecting ? 'crosshair' : '');
     if (!(selecting || groupAdding) || inPanel(e)) { hoverBox.style.display = 'none'; return; }
     const el = e.target;
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
-  const block = e => { if ((selecting || groupAdding) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); } };
+  const block = e => {
+    if (editing && editing.el.contains(e.target)) return;
+    if ((selecting || groupAdding) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); }
+  };
   document.addEventListener('mousedown', block, true);
   document.addEventListener('mouseup', block, true);
   document.addEventListener('click', e => {
@@ -1131,18 +1250,23 @@
       if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) toggleMember(el, e.shiftKey);
       return;
     }
+    if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
+    if (moving && !selecting && selected && !inPanel(e) && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
+    if (e.detail >= 2) return;
     const el = e.target;
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
+    beforeClick = selected;
     selected = el; scope = 'one'; childTrail = [];
     hoverBox.style.display = 'none';
     tab = 'element';
     renderAll(); updateBoxes();
   }, true);
   document.addEventListener('keydown', e => {
-    // 選択モード中に要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
-    if (selecting && tab === 'element' && selected && ctlSel && !collapsed) {
+    if (editing) return;   // 文章の編集中はキーをそのまま文章に
+    // 「移動」ON で要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
+    if (moving && tab === 'element' && selected && ctlSel && !collapsed) {
       const a = shadow.activeElement;
       const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -1217,11 +1341,12 @@
     try {
       const res = await fetch(API + '/__tuner/state');
       const s = await res.json();
-      config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || [];
+      config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || []; texts = s.texts || [];
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
       pageTokens = clone(tokenValues); savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
       disableFileOverrides();
+      applyPendingTexts();
       applyLive();
       setStatus(s.overridesFound ? '' : `${config.overrides} はまだありません。保存すると作られます（HTMLに読み込みタグがあるか AI に確認してもらってください）。`);
     } catch (e) {

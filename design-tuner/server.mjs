@@ -279,6 +279,7 @@ async function handleApi(req, res, pathname) {
       rules: parseOverrides(overridesCss),
       requests: await readJson(path.join(DATA_DIR, 'requests.json'), []),
       groups: await readJson(path.join(DATA_DIR, 'groups.json'), []),
+      texts: await readJson(path.join(DATA_DIR, 'texts.json'), []),
     });
   }
   if (pathname === '/__tuner/save' && req.method === 'POST') {
@@ -303,6 +304,38 @@ async function handleApi(req, res, pathname) {
     }
     console.log(`[保存] ${body.author || '（名前なし）'}さん: ${body.changes?.length || 0} 件の変更`);
     return send(res, 200, { ok: true });
+  }
+  // 文章の書き換え：元の HTML の中に元の文章（innerHTML）が1か所だけあれば直接書き換える。無ければ texts.json に記録（AI が反映）
+  if (pathname === '/__tuner/text' && req.method === 'POST') {
+    const b = await readBody(req);
+    const page = String(b.page || '/index.html');
+    let file;
+    try { file = path.join(ROOT, decodeURIComponent(page)); } catch { return send(res, 400, { error: 'bad page' }); }
+    if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return send(res, 400, { error: 'bad page' });
+    const at = new Date().toISOString();
+    const log = async applied => {
+      const logPath = path.join(DATA_DIR, 'changes.json');
+      const list = await readJson(logPath, []);
+      list.push({ at, author: b.author || '', page, type: 'text', target: b.selector || '', from: b.oldText || '', to: b.newText || '', applied });
+      await writeJson(logPath, list);
+    };
+    const html = await readText(file);
+    if (html != null && b.oldHTML && b.oldHTML !== b.newHTML && html.split(b.oldHTML).length - 1 === 1) {
+      await backup(file);
+      await fsp.writeFile(file, html.replace(b.oldHTML, () => b.newHTML), 'utf8');
+      await log(true);
+      console.log(`[文章] ${b.author || ''}さん: HTML を書き換え（${page}）`);
+      return send(res, 200, { applied: true });
+    }
+    const tp = path.join(DATA_DIR, 'texts.json');
+    const list = await readJson(tp, []);
+    const item = { id: Date.now().toString(36), at, status: 'open', author: b.author || '', page, selector: b.selector || '',
+      oldText: b.oldText || '', newText: b.newText || '', oldHTML: b.oldHTML || '', newHTML: b.newHTML || '' };
+    list.push(item);
+    await writeJson(tp, list);
+    await log(false);
+    console.log(`[文章] ${b.author || ''}さん: AI の反映待ちとして記録（${page}）`);
+    return send(res, 200, { applied: false, item });
   }
   if (pathname === '/__tuner/groups' && req.method === 'POST') {
     const body = await readBody(req);
