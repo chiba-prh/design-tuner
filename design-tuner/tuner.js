@@ -219,6 +219,13 @@
       </nav>
       <main></main>
       <footer>
+        <div class="ask">
+          <div class="askto"></div>
+          <div class="askrow">
+            <textarea class="asktext" rows="1" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
+            <button class="asksend" title="AI に送る">送る</button>
+          </div>
+        </div>
         <input class="author" placeholder="お名前（保存の記録用）">
         <div class="row">
           <button class="undo" title="元に戻す（Ctrl+Z）">↶ 元に戻す</button>
@@ -250,6 +257,13 @@
     main{flex:1;overflow:auto;padding:10px 12px}
     footer{border-top:1px solid #eaeef2;padding:10px 12px;background:#f6f8fa;display:flex;flex-direction:column;gap:6px}
     footer .row{display:flex;gap:6px}
+    .ask{display:flex;flex-direction:column;gap:3px;padding-bottom:6px;border-bottom:1px dashed #d0d7de}
+    .askto{font-size:10px;color:#57606a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .askto b{color:#1f2328}
+    .askrow{display:flex;gap:6px;align-items:flex-end}
+    .asktext{flex:1;min-height:30px;max-height:110px;resize:none;line-height:1.4}
+    footer .asksend{background:#8250df;border-color:#8250df;color:#fff;font-weight:700}
+    footer .asksend:hover{background:#6f42c1}
     button{font:inherit}
     .btn,footer button{border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:12px;color:#1f2328}
     .btn:hover,footer button:hover{background:#f3f4f6}
@@ -347,6 +361,21 @@
     .req.done{opacity:.55}
     .badge{display:inline-block;font-size:10px;border-radius:999px;padding:0 6px;background:#ddf4ff;color:#0969da;margin-right:4px}
     .req.done .badge{background:#dafbe1;color:#1a7f37}
+    .req.clickable{cursor:pointer}.req.clickable:hover{border-color:#8250df;background:#fbf8ff}
+    .badge.st-open{background:#eaeef2;color:#57606a}
+    .badge.st-doing{background:#ddf4ff;color:#0969da}
+    .badge.st-question{background:#fff8c5;color:#9a6700}
+    .badge.st-done{background:#dafbe1;color:#1a7f37}
+    .newdot{display:inline-block;font-size:10px;border-radius:999px;padding:0 6px;background:#cf222e;color:#fff;margin-right:4px}
+    .tabdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#cf222e;margin-left:4px;vertical-align:middle}
+    .thead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
+    .btn.small{padding:2px 8px;font-size:11px}
+    .thread{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+    .bub{max-width:88%;border-radius:10px;padding:6px 9px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+    .bub.me{align-self:flex-end;background:#ddf4ff}
+    .bub.ai{align-self:flex-start;background:#f3f0ff;border:1px solid #e5dbff}
+    .bub .who{font-size:10px;color:#57606a;margin-bottom:2px}
+    .typing{align-self:flex-start;color:#0969da;font-size:11px}
     .box{position:fixed;pointer-events:none;display:none}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
     .sel{outline:2px solid #1f6feb}
@@ -443,7 +472,7 @@
     else if (tab === 'element') renderElement();
     else if (tab === 'group') renderGroups();
     else renderRequests();
-    updateFooter(); updateWidth();
+    updateFooter(); updateWidth(); updateAskTo();
   }
 
   // ---------- 共通の入力部品 ----------
@@ -645,6 +674,9 @@
   };
   function setTranslate(x, y, sel) {
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
+    // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
+    const r = rules[media][sel];
+    if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
     if (moveRefs) {
       moveRefs.xi.value = round(x) + 'px'; moveRefs.yi.value = round(y) + 'px';
       moveRefs.row.classList.toggle('changed', !!(x || y));
@@ -677,7 +709,7 @@
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
     return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
-      '上の「移動」を ON にすると、選んだ要素をドラッグや←→↑↓キー（Shiftで10px）で動かせます。'));
+      '上の「移動」を ON にすると、選んだ要素をドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
   }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
@@ -901,23 +933,6 @@
       } }, `${ctx.group ? 'このグループ' : 'この要素'}の調整をすべて消す（${media === 'all' ? '共通' : media.toUpperCase()}）`)));
     }
 
-    // AI への依頼
-    main.append(h('h4', {}, 'AIへの依頼（パネルで変えられないこと）'));
-    const ta = h('textarea', { placeholder: '例）この見出しをもっと高級感のある雰囲気に／ここに実績の写真を3枚並べたい' });
-    main.append(ta, h('div', { style: 'margin-top:6px' }, h('button', { class: 'btn', onclick: async () => {
-      if (!ta.value.trim()) return;
-      if (!requireAuthor()) return;
-      try {
-        const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          author: authorInput.value.trim(), page: location.pathname, selector: sel, media, text: ta.value,
-          element: ctx.label || '', group: ctx.group ? ctx.group.name : '',
-        }) });
-        const j = await res.json();
-        if (!res.ok) throw new Error(j.error);
-        requests.push(j.item); ta.value = '';
-        setStatus('依頼を記録しました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
-      } catch (e) { setStatus('依頼の記録に失敗しました: ' + e.message, 'err'); }
-    } }, '依頼を記録する')));
   }
 
   function boxControl(p, sel) {
@@ -1138,28 +1153,162 @@
   }, true);
 
   // ---------- 依頼タブ ----------
+  // 依頼の状態：未対応 → 修正中（AI が作業中）→ 完了。AI から質問があるときは「確認待ち」
+  const STATUS = { open: '未対応', doing: '修正中', question: '確認待ち', done: '完了' };
+  let openReq = null;          // 開いているスレッドの id
+  const drafts = {};           // 書きかけの文章
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(LS + 'seen') || '{}'); } catch {}
+  const aiCount = r => (r.messages || []).filter(m => m.from === 'ai').length;
+  const isUnread = r => aiCount(r) > (seen[r.id] || 0);
+  function markSeen(r) { if (isUnread(r)) { seen[r.id] = aiCount(r); localStorage.setItem(LS + 'seen', JSON.stringify(seen)); updateReqBadge(); } }
+  function updateReqBadge() {
+    const b = shadow.querySelector('nav button[data-tab="requests"]');
+    const n = requests.filter(isUnread).length;
+    b.innerHTML = 'AIへの依頼' + (n ? '<span class="tabdot" title="AI から新しい返事があります"></span>' : '');
+  }
+  const fmt = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+  // 今の画面に合わせた「指示の対象」（要素／グループ／ページ全体）
+  function askTarget() {
+    if (tab === 'group' && activeGroup() && activeGroup().members.length) {
+      const g = activeGroup();
+      return { selector: groupSelector(g), group: g.name, element: `グループ「${g.name}」（${g.members.length}個）`, label: `グループ「${g.name}」` };
+    }
+    if (tab === 'element' && selected && document.contains(selected)) {
+      const g = scopeGroup();
+      if (g) return { selector: groupSelector(g), group: g.name, element: `グループ「${g.name}」（${g.members.length}個）`, label: `グループ「${g.name}」` };
+      return { selector: currentSelector(), group: '', element: describe(selected), label: describe(selected) };
+    }
+    return { selector: '', group: '', element: 'ページ全体', label: 'ページ全体' };
+  }
+  function updateAskTo() {
+    const t = openReq && tab === 'requests' ? null : askTarget();
+    $('.askto').innerHTML = '';
+    $('.askto').append(t ? h('span', {}, '対象：', h('b', {}, t.label)) : h('span', {}, '開いている依頼の続きは、上の欄に書いてください'));
+  }
+  async function postRequest(t, text, mediaFor = media) {
+    if (!text.trim()) return null;
+    if (!requireAuthor()) return null;
+    try {
+      const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text,
+      }) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      requests.push(j.item);
+      setStatus('AI への指示を記録しました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+      return j.item;
+    } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); return null; }
+  }
+  {
+    const ta = $('.asktext');
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 110) + 'px'; };
+    const send = async () => {
+      const item = await postRequest(askTarget(), ta.value);
+      if (!item) return;
+      ta.value = ''; grow();
+      if (tab === 'requests') renderAll();
+    };
+    ta.addEventListener('input', grow);
+    ta.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
+    });
+    $('.asksend').onclick = send;
+  }
+
+  function bubble(m) {
+    return h('div', { class: 'bub ' + (m.from === 'ai' ? 'ai' : 'me') },
+      h('div', { class: 'who' }, m.from === 'ai' ? 'AI' : `${m.name || ''}さん`, '　', fmt(m.at)),
+      h('div', {}, m.text));
+  }
+  function showTarget(r) {
+    const first = String(r.selector || '').split(',')[0].trim();
+    let el = null;
+    try { el = first ? document.querySelector(first) : null; } catch {}
+    if (!el) { setStatus('このページには対象の要素が見つかりません。', 'err'); return; }
+    selected = el; childTrail = []; scope = 'one';
+    const g = r.group && groups.find(x => x.name === r.group);
+    if (g) scope = 'g:' + g.id;
+    tab = 'element'; openReq = null;
+    el.scrollIntoView({ block: 'center' });
+    renderAll(); updateBoxes();
+  }
+  function renderThread(r) {
+    markSeen(r);
+    main.append(h('button', { class: 'btn', onclick: () => { openReq = null; renderAll(); } }, '← 一覧に戻る'));
+    main.append(h('div', { class: 'thead' },
+      h('span', { class: 'badge st-' + (r.status || 'open') }, STATUS[r.status] || '未対応'),
+      h('span', { class: 'meta' }, r.group ? `グループ「${r.group}」` : (r.element || '')),
+      r.selector ? h('button', { class: 'btn small', onclick: () => showTarget(r) }, 'この要素を見る') : null));
+    const box = h('div', { class: 'thread' });
+    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at }));
+    for (const m of r.messages || []) box.append(bubble(m));
+    if (r.status === 'doing') box.append(h('div', { class: 'typing' }, 'AI が修正中です…'));
+    main.append(box);
+    const ta = h('textarea', { placeholder: r.status === 'done' ? '続けて頼む（送ると「未対応」に戻ります）' : '続けて書く（Enterで送る／Shift+Enterで改行）' });
+    ta.value = drafts[r.id] || '';
+    ta.addEventListener('input', () => { drafts[r.id] = ta.value; });
+    const send = async () => {
+      const text = ta.value.trim();
+      if (!text || !requireAuthor()) return;
+      try {
+        const res = await fetch(API + '/__tuner/message', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim() }) });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error);
+        Object.assign(r, j.item);
+        drafts[r.id] = '';
+        setStatus('続きを送りました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
+        renderAll();
+      } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); }
+    };
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
+    main.append(ta, h('div', { style: 'margin-top:6px;display:flex' }, h('button', { class: 'btn primary', onclick: send }, '送る')));
+    requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
+  }
   function renderRequests() {
-    main.append(inspectTool());
-    main.append(h('p', { class: 'hint', html:
-      'パネルで変えられないこと（文章・レイアウト・画像の差し替えなど）を AI に頼むための箱です。<br>' +
-      '要素タブで要素を選んで依頼を書き、Claude / Codex に<b>「design-tuner の依頼を処理して」</b>と伝えてください。' }));
+    const r = openReq && requests.find(x => x.id === openReq);
+    if (r) return renderThread(r);
+    openReq = null;
+    main.append(h('p', { class: 'hint' }, 'AI に頼んだことの一覧です。押すと、やりとりの続きを書けます。新しい指示は、いちばん下の欄からいつでも送れます。'));
     const pend = texts.filter(t => t.status === 'open');
     if (pend.length) {
       main.append(h('h4', {}, `文章の書き換え（AI の反映待ち ${pend.length}件）`));
       for (const t of [...pend].reverse()) main.append(h('div', { class: 'req' },
-        h('div', {}, h('span', { class: 'badge' }, '未反映'), t.newText),
+        h('div', {}, h('span', { class: 'badge st-open' }, '未反映'), t.newText),
         h('div', { class: 'meta' }, `元：${t.oldText.slice(0, 60)}`),
-        h('div', { class: 'meta' }, `${t.author || ''}さん ・ ${new Date(t.at).toLocaleString()} ・ ${t.page}`)));
+        h('div', { class: 'meta' }, `${t.author || ''}さん ・ ${fmt(t.at)} ・ ${t.page}`)));
       main.append(h('h4', {}, 'AIへの依頼'));
     }
     if (!requests.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
-    for (const r of [...requests].reverse()) {
-      main.append(h('div', { class: 'req' + (r.status === 'done' ? ' done' : '') },
-        h('div', {}, h('span', { class: 'badge' }, r.status === 'done' ? '対応済み' : '未対応'), r.text),
-        h('div', { class: 'meta' }, `${r.author || ''}さん ・ ${new Date(r.at).toLocaleString()} ・ ${r.page} ${r.group ? 'グループ「' + r.group + '」' : (r.element || '')}`),
-        r.note ? h('div', { class: 'meta' }, 'AIのメモ: ' + r.note) : null));
+    const order = { question: 0, doing: 1, open: 2, done: 3 };
+    const list = [...requests].sort((x, y) => (order[x.status] ?? 2) - (order[y.status] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
+    for (const q of list) {
+      const last = (q.messages || []).slice(-1)[0];
+      main.append(h('div', { class: 'req clickable' + (q.status === 'done' ? ' done' : ''), onclick: () => { openReq = q.id; renderAll(); } },
+        h('div', {}, h('span', { class: 'badge st-' + (q.status || 'open') }, STATUS[q.status] || '未対応'), isUnread(q) ? h('span', { class: 'newdot' }, '新着') : null, q.text),
+        last ? h('div', { class: 'meta' }, `${last.from === 'ai' ? 'AI' : (last.name || '') + 'さん'}：${last.text.length > 50 ? last.text.slice(0, 50) + '…' : last.text}`) : null,
+        h('div', { class: 'meta' }, `${q.author || ''}さん ・ ${fmt(q.at)} ・ ${q.group ? 'グループ「' + q.group + '」' : (q.element || '')}`)));
     }
   }
+  // AI の返事・状態の変化を拾うため、5秒ごとに読み直す（書いている途中は画面を作り直さない）
+  let lastReqJson = '';
+  async function pollRequests() {
+    if (collapsed) return;
+    try {
+      const list = await (await fetch(API + '/__tuner/requests')).json();
+      const js = JSON.stringify(list);
+      if (js === lastReqJson) return;
+      lastReqJson = js; requests = list;
+      updateReqBadge();
+      // スレッドの返信欄で書いている途中だけは作り直さない（下の指示欄は main の外なので関係ない）
+      const a = shadow.activeElement;
+      const typingInThread = a && a.tagName === 'TEXTAREA' && main.contains(a) && a.value.trim();
+      if (tab === 'requests' && !typingInThread) renderAll();
+    } catch {}
+  }
+  setInterval(pollRequests, 5000);
 
   // ---------- 選択モード ----------
   const hoverBox = $('.hover'), selBox = $('.sel'), mBox = $('.sel-margin'), pBox = $('.sel-padding');
@@ -1312,6 +1461,31 @@
     }
     return out;
   }
+  // 前回の保存から位置（translate）が変わった要素
+  function movedSinceSave() {
+    const before = JSON.parse(savedRules);
+    const out = [];
+    for (const m of ['all', 'pc', 'sp']) {
+      for (const [sel, r] of Object.entries(rules[m] || {})) {
+        const prev = ((before[m] || {})[sel] || {}).translate;
+        if (r.translate && r.translate !== prev && r.__move) out.push({ media: m, sel, r });
+      }
+    }
+    return out;
+  }
+  async function sendMoveRequests(moves) {
+    const mediaName = { all: 'PC・SP共通', pc: 'PCだけ', sp: 'SPだけ' };
+    let n = 0;
+    for (const { media: m, sel, r } of moves) {
+      const mv = r.__move;
+      const dir = `${mv.x ? `横 ${mv.x > 0 ? '右へ' : '左へ'}${Math.abs(mv.x)}px` : ''}${mv.x && mv.y ? '・' : ''}${mv.y ? `縦 ${mv.y > 0 ? '下へ' : '上へ'}${Math.abs(mv.y)}px` : ''}`;
+      const text = `【位置の反映】画面幅 ${mv.vw}px で見ながら、${dir} 動かしました（${mediaName[m]}）。` +
+        `どの画面幅でも崩れないように、意図をくんで本体CSSに反映してください（仮の translate は外してOK）。`;
+      const item = await postRequest({ selector: sel, group: r.__group || '', element: r.__group ? `グループ「${r.__group}」` : describeSel(sel), kind: 'move' }, text, m);
+      if (item) n++;
+    }
+    if (n) setStatus(`保存しました。動かした ${n} か所を、AI への「位置の反映」の依頼にしました（AI がレスポンシブを保つ形で直します）。`, 'ok');
+  }
   async function save() {
     if (!isDirty()) return;
     if (!requireAuthor()) return;
@@ -1325,8 +1499,10 @@
       }) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || res.status);
+      const moves = movedSinceSave();
       savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
       setStatus(`保存しました（${new Date().toLocaleTimeString()}）→ ${config.tokens} / ${config.overrides}`, 'ok');
+      if (moves.length) await sendMoveRequests(moves);
       renderAll();
     } catch (e) {
       setStatus('保存に失敗しました: ' + e.message + '（design-tuner のサーバーが止まっていないか確認してください）', 'err');
@@ -1342,6 +1518,7 @@
       const res = await fetch(API + '/__tuner/state');
       const s = await res.json();
       config = s.config; fonts = s.fonts || []; tokens = s.tokens || []; requests = s.requests || []; groups = s.groups || []; texts = s.texts || [];
+      lastReqJson = JSON.stringify(requests); updateReqBadge();
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
       pageTokens = clone(tokenValues); savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);

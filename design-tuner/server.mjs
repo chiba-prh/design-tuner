@@ -68,6 +68,15 @@ async function backup(file) {
   const files = (await fsp.readdir(dir)).sort();
   for (const f of files.slice(0, Math.max(0, files.length - 30))) await fsp.unlink(path.join(dir, f)).catch(() => {});
 }
+// 依頼（requests.json）を読む。古い形（note だけ）はスレッドの形にそろえる
+async function readRequests() {
+  const list = await readJson(path.join(DATA_DIR, 'requests.json'), []);
+  for (const r of list) {
+    if (!Array.isArray(r.messages)) r.messages = r.note ? [{ at: r.at, from: 'ai', text: r.note }] : [];
+    if (!r.status) r.status = 'open';
+  }
+  return list;
+}
 async function writeJson(p, data) {
   await fsp.mkdir(path.dirname(p), { recursive: true });
   await fsp.writeFile(p, JSON.stringify(data, null, 2) + '\n', 'utf8');
@@ -167,6 +176,9 @@ function parseDecls(body) {
   // グループへの調整（/* dt-group: "グループ名" */）
   const gm = body.match(/\/\*\s*dt-group:\s*([\s\S]*?)\*\//);
   if (gm) { try { out.__group = JSON.parse(gm[1]); } catch {} }
+  // 移動の記録（/* dt-move: {"vw":1920,"x":-60,"y":40} */）
+  const mm = body.match(/\/\*\s*dt-move:\s*([\s\S]*?)\*\//);
+  if (mm) { try { out.__move = JSON.parse(mm[1]); } catch {} }
   body.replace(/\/\*[\s\S]*?\*\//g, '').split(';').forEach(d => {
     const i = d.indexOf(':');
     if (i < 0) return;
@@ -216,6 +228,7 @@ function rulesToCss(rules, bp) {
     const props = Object.entries(decls).filter(([p, v]) => !p.startsWith('__') && v !== '' && v != null);
     if (!props.length) return '';
     const notes = (decls.__group ? `${indent}  /* dt-group: ${JSON.stringify(decls.__group).replace(/\*\//g, '* /')} */\n` : '') +
+      (decls.__move ? `${indent}  /* dt-move: ${JSON.stringify(decls.__move)} */\n` : '') +
       (decls.__auto || []).map(a => `${indent}  /* dt-auto: ${JSON.stringify(a).replace(/\*\//g, '* /')} */\n`).join('');
     return `${indent}${sel} {\n${notes}${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
   };
@@ -277,7 +290,7 @@ async function handleApi(req, res, pathname) {
       tokensFound: tokensCss != null, overridesFound: overridesCss != null,
       tokens: tokensCss ? parseTokens(tokensCss) : [],
       rules: parseOverrides(overridesCss),
-      requests: await readJson(path.join(DATA_DIR, 'requests.json'), []),
+      requests: await readRequests(),
       groups: await readJson(path.join(DATA_DIR, 'groups.json'), []),
       texts: await readJson(path.join(DATA_DIR, 'texts.json'), []),
     });
@@ -343,15 +356,34 @@ async function handleApi(req, res, pathname) {
     await writeJson(path.join(DATA_DIR, 'groups.json'), body.groups);
     return send(res, 200, { ok: true });
   }
+  if (pathname === '/__tuner/requests' && req.method === 'GET') {
+    return send(res, 200, await readRequests());
+  }
+  // スレッドの続き（デザイナーさんから）。完了・確認待ちの依頼に書いたら「未対応」に戻す
+  if (pathname === '/__tuner/message' && req.method === 'POST') {
+    const body = await readBody(req);
+    const text = String(body.text || '').trim();
+    if (!text) return send(res, 400, { error: 'text is empty' });
+    const list = await readRequests();
+    const item = list.find(r => r.id === body.id);
+    if (!item) return send(res, 404, { error: 'request not found' });
+    const at = new Date().toISOString();
+    item.messages.push({ at, from: 'designer', name: body.author || '', text });
+    if (item.status === 'done' || item.status === 'question') item.status = 'open';
+    item.updatedAt = at;
+    await writeJson(path.join(DATA_DIR, 'requests.json'), list);
+    console.log(`[AIへの依頼・続き] ${body.author || ''}さん: ${text}`);
+    return send(res, 200, { ok: true, item });
+  }
   if (pathname === '/__tuner/request' && req.method === 'POST') {
     const body = await readBody(req);
     if (!body.text || !String(body.text).trim()) return send(res, 400, { error: 'text is empty' });
     const p = path.join(DATA_DIR, 'requests.json');
-    const list = await readJson(p, []);
+    const list = await readRequests();
     const item = {
-      id: Date.now().toString(36), at: new Date().toISOString(), status: 'open',
+      id: Date.now().toString(36), at: new Date().toISOString(), status: 'open', messages: [],
       author: body.author || '', page: body.page || '', selector: body.selector || '',
-      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '',
+      media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '', kind: body.kind || '',
     };
     list.push(item);
     await writeJson(p, list);
