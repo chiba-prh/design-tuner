@@ -1351,7 +1351,7 @@
     const r = el.getBoundingClientRect();
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   }
-  // 選択中の枠は、選択モードの間だけ出す（切ったら消える。選んだ要素は覚えたまま）
+  // 選んでいる要素の枠は、選択モードをオフにしても残す（グループタブとパネルをたたんだ時だけ消す）
   function drawGroupBoxes() {
     const wrap = $('.gboxes');
     wrap.innerHTML = '';
@@ -1372,7 +1372,7 @@
   }
   function updateBoxes() {
     drawGroupBoxes();
-    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || !selecting) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group') { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; return; }
     place(selected, selBox);
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
