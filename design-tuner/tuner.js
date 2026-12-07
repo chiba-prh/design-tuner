@@ -476,8 +476,11 @@
         h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l)));
     opts.append(segScope, segMedia);
     main.append(opts);
-    const ownText = [...selected.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-    if (!ownText && selected.children.length && (selected.textContent || '').trim())
+    // 中の文字が別の大きさ・色になっている（親の調整が見た目に出ない）ときだけ案内する
+    const pcs = getComputedStyle(selected);
+    const textEls = [...selected.querySelectorAll('*')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()));
+    const overridden = textEls.some(e => { const c = getComputedStyle(e); return c.fontSize !== pcs.fontSize || c.color !== pcs.color; });
+    if (overridden)
       main.append(h('div', { class: 'warn' }, '文字はこの要素の中の別の要素に入っています。文字の大きさや色を変えても見た目が変わらないときは、文字を直接クリックして選んでください。'));
     const vw = window.innerWidth;
     if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
