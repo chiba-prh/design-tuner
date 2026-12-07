@@ -572,7 +572,7 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（Ctrl+Shift+C）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード'),
-      h('span', { class: 'toolhint' }, selecting ? 'クリックで選ぶ・ドラッグ／←→↑↓で動かす・ダブルクリックで文章を書き換え／Escで終了' : 'Ctrl+Shift+C'));
+      h('span', { class: 'toolhint' }, selecting ? 'ページ上の要素をクリックして選ぶ／Escでやめる' : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : 'Ctrl+Shift+C')));
   }
   function toggleSelecting(on = !selecting) {
     if (on) setGroupAdding(false);
@@ -710,7 +710,7 @@
       h('button', { class: 'reset', title: 'ずらしを消す', onclick: () => setTranslate(0, 0, sel) }, '↺'));
     moveRefs = { xi, yi, row };
     return h('div', {}, row, h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' },
-      '選択モード中は、選んだ要素をそのままドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
+      '選んだ要素は、そのままドラッグや←→↑↓キー（Shiftで10px）で動かせます。保存すると、AI がどの画面幅でも崩れない形に直します。'));
   }
   const ruleFor = (m, sel) => (rules[m] && rules[m][sel]) || {};
   function getVal(prop, sel) {
@@ -1144,7 +1144,11 @@
     }
   }
   document.addEventListener('dblclick', e => {
-    if (!selecting || tab !== 'element' || inPanel(e) || editing) return;
+    if (tab !== 'element' || inPanel(e) || editing) return;
+    if (!selecting) {
+      if (selected && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); startEdit(selected); }
+      return;
+    }
     e.preventDefault(); e.stopPropagation();
     // ダブルクリックの1回目で中の要素が選ばれ直すので、その前に選んでいた要素（中をクリックした場合）を編集する
     let target = selected;
@@ -1389,7 +1393,7 @@
   }
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
-  const canDrag = e => !editing && selecting && tab === 'element' && selected && ctlSel && !inPanel(e) && selected.contains(e.target);
+  const canDrag = e => !editing && !groupAdding && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && selected.contains(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
@@ -1412,8 +1416,12 @@
   }, true);
   document.addEventListener('mousemove', e => {
     if (elDrag) return;
-    if (!inPanel(e) && (selecting || moving)) document.documentElement.style.cursor = canDrag(e) ? 'move' : (selecting ? 'crosshair' : '');
-    if (!(selecting || groupAdding) || inPanel(e)) { hoverBox.style.display = 'none'; return; }
+    if (!inPanel(e)) {
+      const over = canDrag(e);
+      document.documentElement.style.cursor = over ? 'move' : (selecting ? 'crosshair' : (groupAdding ? 'copy' : ''));
+      if (!selecting && !groupAdding) { if (over) place(selected, hoverBox); else hoverBox.style.display = 'none'; }
+    }
+    if (!(selecting || groupAdding) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
     const el = e.target;
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
@@ -1432,7 +1440,7 @@
       return;
     }
     if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
-    if (moving && !selecting && selected && !inPanel(e) && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
@@ -1441,14 +1449,15 @@
     beforeClick = selected;
     selected = el; scope = 'one'; childTrail = [];
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
+    setSelecting(false);       // 選んだら選択モードは終わり（DevTools と同じ）。選んだ要素はドラッグ・矢印キー・ダブルクリックで扱える
     hoverBox.style.display = 'none';
     tab = 'element';
     renderAll(); updateBoxes();
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
-    // 選択モード中に要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
-    if (selecting && tab === 'element' && selected && ctlSel && !collapsed) {
+    // 要素タブで要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
+    if (tab === 'element' && selected && ctlSel && !collapsed && !groupAdding) {
       const a = shadow.activeElement;
       const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
