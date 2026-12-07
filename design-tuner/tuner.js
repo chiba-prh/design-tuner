@@ -1338,7 +1338,22 @@
     const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
     const t = snippetOf(el, 10);
     insertAtCaret(target, `【${circ(n)}${kindOf(el)}${t ? `「${t}」` : ''}${sameKind && classSelector(el) ? '（同じ種類すべて）' : ''}】`);
+    if (!pickingForChat) target.focus();   // 書いている途中で選んだときは、そのまま続きを書けるように
     renderChatRefs(); updateBoxes();
+  }
+  function addChatRefMany(els) {
+    const n = ++refSeq;
+    const ref = { n, selector: els.map(uniqueSelector).join(', '), desc: `範囲で選んだ ${els.length}個（${els.slice(0, 3).map(describe).join('、')}${els.length > 3 ? ' など' : ''}）`, el: els[0], els };
+    chatRefs.push(ref);
+    const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
+    insertAtCaret(target, `【${circ(n)}範囲で選んだ ${els.length}個】`);
+    target.focus();
+    renderChatRefs(); updateBoxes();
+  }
+  // 指示欄に書いている途中か（その時に選んだ要素は、自動で【①…】として入れる）
+  function composing() {
+    const ta = (chatTa && chatTa.isConnected) ? chatTa : $('.asktext');
+    return !!(ta.value.trim() || chatRefs.length);
   }
   function renderChatRefs() {
     const box = $('.askrefs');
@@ -1353,10 +1368,12 @@
     wrap.innerHTML = '';
     if (collapsed) return;
     for (const r of chatRefs) {
-      if (!r.el || !document.contains(r.el)) continue;
-      const b = r.el.getBoundingClientRect();
-      if (!b.width && !b.height) continue;
-      wrap.append(h('div', { class: 'rbox', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` }, h('span', {}, circ(r.n))));
+      (r.els || [r.el]).forEach((el, i) => {
+        if (!el || !document.contains(el)) return;
+        const b = el.getBoundingClientRect();
+        if (!b.width && !b.height) return;
+        wrap.append(h('div', { class: 'rbox', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` }, i === 0 ? h('span', {}, circ(r.n)) : null));
+      });
     }
   }
   // 送るときに AI へ渡す中身（今の大きさなども添える）
@@ -1694,9 +1711,11 @@
     suppressClick = true;
     if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 6) return;   // ほぼ動いていなければ何もしない
     const els = pickInRect(st.x, st.y, e.clientX, e.clientY);
+    const wasComposing = composing();
     rangeMode = false; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = '';
     try { window.getSelection().removeAllRanges(); } catch {}
     selectMany(els);
+    if (wasComposing && els.length) { if (els.length === 1) addChatRef(els[0], false); else addChatRefMany(els); }
   }, true);
   const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
   const canDrag = e => !editing && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
@@ -1764,8 +1783,10 @@
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
     setSelecting(false);       // 選んだら選択モードは終わり（DevTools と同じ）。選んだ要素はドラッグ・矢印キー・ダブルクリックで扱える
     hoverBox.style.display = 'none';
-    tab = 'element';
+    tab = openReq && tab === 'requests' ? tab : 'element';
+    const wasComposing = composing();
     renderAll(); updateBoxes();
+    if (wasComposing) addChatRef(el, false);
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
