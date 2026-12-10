@@ -343,6 +343,10 @@
     <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
+    <div class="cmodal" hidden><div class="cbox" role="dialog" aria-modal="true">
+      <p>保存していない調整があります。閉じる前にどうしますか？</p>
+      <div class="cbtns"><button class="btn cprimary csave">保存して閉じる</button><button class="btn cdiscard">保存せずに閉じる</button><button class="btn ccancel">キャンセル</button></div>
+    </div></div>
     <div class="editlabel"></div>
     <div class="pv" hidden>
       <div class="pvh">
@@ -401,6 +405,13 @@
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
     header .icon.pvbtn{font-size:11px;border:1px solid #d0d7de;padding:1px 6px;white-space:nowrap}header .icon.pvbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .cmodal{position:fixed;inset:0;background:rgba(31,35,40,.45);display:flex;align-items:center;justify-content:center;pointer-events:auto;z-index:10}
+    .cmodal[hidden]{display:none}
+    .cbox{background:#fff;color:#1f2328;border-radius:12px;padding:18px 20px;width:min(360px,90vw);box-shadow:0 12px 40px rgba(0,0,0,.3);font-size:13px}
+    .cbox p{margin:0 0 14px;line-height:1.6;font-weight:700}
+    .cbtns{display:flex;flex-direction:column;gap:8px}
+    .cbtns .btn{width:100%;padding:8px;font-size:13px}
+    .cbtns .cprimary{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .editlabel{position:fixed;display:none;pointer-events:none;background:#2f9e44;color:#fff;font-size:11px;padding:3px 8px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:3}
     .pv{position:fixed;display:flex;flex-direction:column;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);pointer-events:auto;overflow:hidden;font-size:12px;z-index:2}
     .pv[hidden]{display:none}
@@ -830,8 +841,34 @@
     else { side = side === 'right' ? 'left' : 'right'; localStorage.setItem(LS + 'side', side); }
     layout();
   };
-  $('.min').onclick = () => { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); updateBoxes(); };
-  $('.fab').onclick = () => { collapsed = !collapsed; if (collapsed) setSelecting(false); localStorage.setItem(LS + 'collapsed', collapsed ? '1' : '0'); layout(); updateBoxes(); };
+  // パネルを閉じる：保存していない調整があれば、「保存して閉じる／保存せずに閉じる／キャンセル」を選ばせる
+  function closePanel() { collapsed = true; setSelecting(false); localStorage.setItem(LS + 'collapsed', '1'); layout(); updateBoxes(); }
+  const cmodal = $('.cmodal');
+  const showCloseModal = on => { cmodal.hidden = !on; if (on) $('.csave').focus(); };
+  function requestClose() { if (isDirty()) showCloseModal(true); else closePanel(); }
+  $('.min').onclick = requestClose;
+  $('.fab').onclick = () => { if (collapsed) { collapsed = false; localStorage.setItem(LS + 'collapsed', '0'); layout(); updateBoxes(); } else requestClose(); };
+  async function saveAndClose() {
+    if (!authorInput.value.trim()) { showCloseModal(false); requireAuthor(); return; }   // 名前が空：閉じずに名前欄へ
+    showCloseModal(false);
+    await save();
+    if (!isDirty()) closePanel();   // 保存できたときだけ閉じる（失敗・409 のときは save 側の表示を残す）
+  }
+  function discardAndClose() {
+    showCloseModal(false);
+    localStorage.setItem(LS + 'collapsed', '1');   // 閉じた状態で再読み込み（画面の調整・文字の書き換え・画像などを確実に元へ）
+    skipUnloadWarn = true;
+    location.reload();
+  }
+  $('.csave').onclick = saveAndClose;
+  $('.cdiscard').onclick = discardAndClose;
+  $('.ccancel').onclick = () => showCloseModal(false);
+  cmodal.addEventListener('mousedown', e => { if (e.target === cmodal) showCloseModal(false); });
+  document.addEventListener('keydown', e => {
+    if (cmodal.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); showCloseModal(false); }
+    else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); saveAndClose(); }
+  }, true);
   for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab !== 'group') setGroupAdding(false); renderAll(); updateBoxes(); };
   const authorInput = $('.author');
   authorInput.value = localStorage.getItem(LS + 'author') || '';
@@ -3149,7 +3186,8 @@
   }, true);
   window.addEventListener('scroll', () => requestAnimationFrame(updateBoxes), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });
-  window.addEventListener('beforeunload', e => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  let skipUnloadWarn = false;
+  window.addEventListener('beforeunload', e => { if (isDirty() && !skipUnloadWarn) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- 保存 ----------
   function requireAuthor() {
