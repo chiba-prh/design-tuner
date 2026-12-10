@@ -209,6 +209,9 @@ function parseDecls(body) {
   // 移動の記録（/* dt-move: {"vw":1920,"x":-60,"y":40} */）
   const mm = body.match(/\/\*\s*dt-move:\s*([\s\S]*?)\*\//);
   if (mm) { try { out.__move = JSON.parse(mm[1]); } catch {} }
+  // Delete キーで消した記録（/* dt-delete: {"at":"…"} */）
+  const dm = body.match(/\/\*\s*dt-delete:\s*([\s\S]*?)\*\//);
+  if (dm) { try { out.__del = JSON.parse(dm[1]); } catch {} }
   body.replace(/\/\*[\s\S]*?\*\//g, '').split(';').forEach(d => {
     const i = d.indexOf(':');
     if (i < 0) return;
@@ -259,6 +262,7 @@ function rulesToCss(rules, bp) {
     if (!props.length) return '';
     const notes = (decls.__group ? `${indent}  /* dt-group: ${JSON.stringify(decls.__group).replace(/\*\//g, '* /')} */\n` : '') +
       (decls.__move ? `${indent}  /* dt-move: ${JSON.stringify(decls.__move)} */\n` : '') +
+      (decls.__del ? `${indent}  /* dt-delete: ${JSON.stringify(decls.__del)} */\n` : '') +
       (decls.__auto || []).map(a => `${indent}  /* dt-auto: ${JSON.stringify(a).replace(/\*\//g, '* /')} */\n`).join('');
     return `${indent}${sel} {\n${notes}${props.map(([p, v]) => `${indent}  ${p}: ${v} !important;`).join('\n')}\n${indent}}\n`;
   };

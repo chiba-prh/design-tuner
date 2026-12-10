@@ -920,9 +920,33 @@
     setStatus(`「${g.name}」としてグループにしました（名前はグループタブで変えられます）。`, 'ok');
     return true;
   }
+  // Delete / Backspace：選んでいる要素を消す（HTML は変えず、display:none をルールに入れる。⌘Z で戻せる）
+  function deleteSelected() {
+    if (!selected || !document.contains(selected)) return false;
+    const sel = currentSelector();
+    if (!sel) return false;
+    let els = [];
+    try { els = [...document.querySelectorAll(sel)].filter(e => e !== hostEl && !hostEl.contains(e)); } catch {}
+    if (!els.length) return false;
+    const pageArea = Math.max(document.documentElement.scrollWidth, innerWidth) * Math.max(document.documentElement.scrollHeight, innerHeight);
+    const big = els.some(e => /^(BODY|MAIN|HTML)$/i.test(e.tagName) || (() => { const r = e.getBoundingClientRect(); return r.width * r.height > pageArea / 2; })());
+    if (big) { setStatus('大きなまとまりは Delete では消せません（AI に頼んでください）', 'err'); return true; }
+    const g = scopeGroup();
+    const n = isMulti() ? multiSel.length : g ? g.members.length : 0;
+    const what = g ? `グループ「${g.name}」の${n}個` : n ? `${n}個` : '選んだ要素';
+    pushHistory();
+    const r = rules[media][sel] = rules[media][sel] || {};
+    r.display = 'none';
+    r.__del = { at: new Date().toISOString() };
+    if (g) r.__group = g.name;
+    applyLive();
+    clearSelection(true);   // 消えた要素に枠が残らないように選択を外す（戻す操作は上の1回分）
+    setStatus(`${what}を消しました（⌘Z で戻せます）`, 'ok');
+    return true;
+  }
   // 選択を外す。選んだときに指示欄へ入った【…】の印と紫の枠もまとめて外す（自分で書いた文字は残す）
-  function clearSelection() {
-    if (selected || multiSel.length) pushSel();
+  function clearSelection(noPush = false) {
+    if (!noPush && (selected || multiSel.length)) pushSel();
     selected = null; multiSel = []; scope = 'one'; childTrail = [];
     if (chatRefs.length) {
       for (const ta of new Set([$('.asktext'), chatTa].filter(x => x && x.isConnected))) {
@@ -1143,6 +1167,7 @@
     const bucket = rules[media];
     const r = bucket[sel] = bucket[sel] || {};
     if (value === '' || value == null) delete r[prop]; else r[prop] = value;
+    if (prop === 'display') delete r.__del;   // 表示を自分で変えたら「Delete で消した」印は外す
     if (ctlGroup && sel === groupSelector(ctlGroup)) r.__group = ctlGroup.name;   // tuner.css に「どのグループへの調整か」を残す
     if (!Object.keys(r).some(k => !k.startsWith('__'))) delete bucket[sel];
     applyLive();
@@ -1779,7 +1804,7 @@
     const parts = [];
     for (const m of ['all', 'pc', 'sp']) {
       const now = (rules[m] || {})[sel] || {}, was = (before[m] || {})[sel] || {};
-      for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${k}: ${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+      for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
     }
     return parts.length ? `
 （パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${window.innerWidth}px で確認）` : '';
@@ -2613,6 +2638,10 @@
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
     const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
+    // Delete / Backspace：選んでいる要素を消す（入力欄・文章の編集中・修飾キー付きは普通の動作のまま）
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && selected) {
+      if (deleteSelected()) { e.preventDefault(); e.stopPropagation(); return; }
+    }
     // Illustrator に合わせたキー：Q＝範囲選択（なげなわ）、⌘⇧A＝選択を解除、⌘G＝グループ
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
     if (!collapsed && !typing && !editable && !e.isComposing) {
