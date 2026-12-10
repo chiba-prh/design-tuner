@@ -3,6 +3,44 @@
   if (window.__designTuner) return;
   window.__designTuner = true;
 
+  // ---------- スマホ表示のプレビュー（iframe の中）：パネルは出さず、親から届く CSS をそのまま当てるだけ ----------
+  if (new URLSearchParams(location.search).has('dt-preview')) {
+    let live = null, boxTimer = null;
+    const apply = d => {
+      const target = '/' + String(d.overrides || 'tuner.css').replace(/^\.?\//, '');
+      for (const l of document.querySelectorAll('link[rel="stylesheet"]')) {
+        try { if (new URL(l.href, location.href).pathname.endsWith(target)) l.disabled = true; } catch {}
+      }
+      for (const href of d.fonts || []) {
+        if (![...document.head.querySelectorAll('link')].some(l => l.href === href)) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.append(l); }
+      }
+      if (!live) { live = document.createElement('style'); live.id = '__dt-live'; }
+      if (!live.isConnected) document.body.append(live);
+      if (live.textContent !== d.css) live.textContent = d.css;
+    };
+    const focusEl = sel => {
+      let el = null; try { el = sel && document.querySelector(sel); } catch {}
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      clearTimeout(boxTimer);
+      setTimeout(() => {
+        let b = document.getElementById('__dt-pvbox');
+        if (!b) { b = document.createElement('div'); b.id = '__dt-pvbox'; document.documentElement.append(b); }
+        const r = el.getBoundingClientRect();
+        b.style.cssText = `position:absolute;pointer-events:none;z-index:2147483647;border:2px solid #8250df;background:rgba(130,80,223,.12);left:${r.left + scrollX}px;top:${r.top + scrollY}px;width:${r.width}px;height:${r.height}px`;
+        boxTimer = setTimeout(() => b.remove(), 1400);
+      }, 450);
+    };
+    addEventListener('message', e => {
+      if (e.origin !== location.origin || e.source !== parent) return;
+      const d = e.data || {};
+      if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector);
+    });
+    const ready = () => parent.postMessage({ type: 'dt-preview-ready' }, location.origin);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
+    return;
+  }
+
   const SCRIPT = document.currentScript;
   const API = SCRIPT && SCRIPT.src ? new URL(SCRIPT.src).origin : location.origin;
   const LS = 'design-tuner:';
@@ -225,6 +263,7 @@
     }
     updateBoxes();
     updateFooter();
+    pvSchedule();
   }
   function disableFileOverrides() {
     // ページが読み込んでいる tuner.css は、編集中はライブ版に置き換える（消した調整がすぐ見えるように）
@@ -251,11 +290,20 @@
     <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
+    <div class="pv" hidden>
+      <div class="pvh">
+        <div class="pvrow"><b>スマホ表示</b><span class="pvmode"></span><span class="pvscale"></span><button class="icon pvx" title="しまう">×</button></div>
+        <div class="pvrow"><span class="pvpresets"></span><input class="pvw" type="number" min="200" max="3000" title="画面の幅（px）"><span>px</span></div>
+      </div>
+      <div class="pvbody"><div class="pvstage"><iframe class="pvframe" title="スマホ幅のプレビュー"></iframe></div></div>
+      <div class="pvgrip" title="ドラッグで幅（横）と窓の高さ（縦）を変える"></div><div class="pvdim"></div>
+    </div>
     <div class="panel">
       <header title="ドラッグでパネルを動かせます（ダブルクリックで元の位置）">
         <b>Design Tuner</b>
         <span class="width"></span>
         <button class="icon lyr" title="階層パネルを出す／しまう（ページの要素を入れ子の一覧で見る）">階層</button>
+        <button class="icon pvbtn" title="スマホ幅の画面を横に並べて、調整を同時に確認する（もう一度押すとしまう）"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg> スマホ表示</button>
         <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
       </header>
@@ -299,7 +347,23 @@
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
-    header .icon.lyr{font-size:11px;border:1px solid #d0d7de;padding:1px 6px}header .icon.lyr.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    header .icon.pvbtn{font-size:11px;border:1px solid #d0d7de;padding:1px 6px;white-space:nowrap}header .icon.pvbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .pv{position:fixed;display:flex;flex-direction:column;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);pointer-events:auto;overflow:hidden;font-size:12px;z-index:2}
+    .pv[hidden]{display:none}
+    .pvh{background:#f6f8fa;border-bottom:1px solid #eaeef2;padding:6px 8px;cursor:move;user-select:none;display:flex;flex-direction:column;gap:5px}
+    .pvrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .pvmode{background:#e7f0ff;color:#1f6feb;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700}.pvmode.pc{background:#e8f5ec;color:#1a7f37}
+    .pvscale{color:#8c959f;font-size:11px;flex:1}
+    .pvpresets{display:flex;gap:4px;flex-wrap:wrap}
+    .pvpresets button{border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:2px 6px;font-size:11px;cursor:pointer;color:#1f2328}.pvpresets button.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .pvw{width:64px;border:1px solid #d0d7de;border-radius:6px;padding:2px 4px;font-size:12px}
+    .pvbody{flex:1;min-height:0;background:#dfe3e8;overflow:hidden;position:relative}
+    .pvstage{position:absolute;left:50%;top:0;transform-origin:top left;background:#fff}
+    .pvframe{display:block;border:0;background:#fff;width:100%;height:100%}
+    .pvgrip{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#8c959f 50%,#8c959f 58%,transparent 58%,transparent 72%,#8c959f 72%,#8c959f 80%,transparent 80%)}
+    .pvdim{position:absolute;right:22px;bottom:6px;background:rgba(31,35,40,.85);color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;display:none;pointer-events:none}
+    .pv.drag .pvframe{pointer-events:none}
+    header .icon.lyr{white-space:nowrap;font-size:11px;border:1px solid #d0d7de;padding:1px 6px}header .icon.lyr.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .layers{position:fixed;top:10px;bottom:68px;width:250px;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);
       display:none;flex-direction:column;pointer-events:auto;font-size:12px;overflow:hidden}
     .lhead{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid #eaeef2;background:#f6f8fa}.lhead b{font-size:13px}
@@ -2148,6 +2212,7 @@
     });
   }
   function updateBoxes() {
+    pvFocus();
     drawGroupBoxes();
     drawRefBoxes();
     drawMultiBoxes();
@@ -2755,6 +2820,92 @@
     }
   }
 
+  // ---------- スマホ表示：同じページを iframe で横に並べ、調整（未保存分も）をそのまま送って同時に見る ----------
+  const PV_PRESETS = [[375, 'iPhone SE/mini'], [390, 'iPhone'], [430, '大きいiPhone'], [768, 'タブレット'], [1366, 'ノートPC']];
+  const pvEl = $('.pv'), pvFrame = $('.pvframe'), pvStage = $('.pvstage'), pvBody = $('.pvbody');
+  let pvOpen = localStorage.getItem(LS + 'pv-open') === '1';
+  let pvW = +localStorage.getItem(LS + 'pv-w') || 375;
+  let pvH = +localStorage.getItem(LS + 'pv-h') || 0;
+  let pvPos = (() => { try { return JSON.parse(localStorage.getItem(LS + 'pv-pos')); } catch { return null; } })();
+  let pvLoaded = false, pvTimer = null, pvFocusSel = null, pvScale = 1;
+  const pvSave = () => { localStorage.setItem(LS + 'pv-w', pvW); localStorage.setItem(LS + 'pv-h', pvH); if (pvPos) localStorage.setItem(LS + 'pv-pos', JSON.stringify(pvPos)); };
+  function pvLayout() {
+    if (pvEl.hidden) return;
+    const maxWinW = Math.max(260, Math.floor(innerWidth * 0.42));
+    pvScale = Math.min(1, maxWinW / pvW);
+    const bodyW = Math.round(pvW * pvScale), winW = Math.max(bodyW, 300);
+    const maxH = innerHeight - 20;
+    if (!pvH) pvH = Math.min(maxH, 760);
+    pvH = Math.max(240, Math.min(pvH, maxH));
+    pvEl.style.width = winW + 'px'; pvEl.style.height = pvH + 'px';
+    if (!pvPos) pvPos = { x: side === 'left' ? innerWidth - winW - 16 : 16, y: 10 };
+    pvPos.x = Math.max(0, Math.min(pvPos.x, innerWidth - winW)); pvPos.y = Math.max(0, Math.min(pvPos.y, innerHeight - 80));
+    pvEl.style.left = pvPos.x + 'px'; pvEl.style.top = pvPos.y + 'px';
+    const bodyH = Math.max(100, pvH - $('.pvh').offsetHeight - 2);
+    pvStage.style.width = pvW + 'px'; pvStage.style.height = Math.round(bodyH / pvScale) + 'px';
+    pvStage.style.transform = `translateX(${-bodyW / 2}px) scale(${pvScale})`;
+    const bpv = +config.breakpoint || 768;
+    const m = $('.pvmode'); m.textContent = pvW >= bpv ? 'PC表示（PC用の調整が効く）' : 'SP表示（SP用の調整が効く）'; m.classList.toggle('pc', pvW >= bpv);
+    $('.pvscale').textContent = pvScale < 1 ? `${Math.round(pvScale * 100)}% で表示中` : '100%';
+    $('.pvw').value = pvW;
+    for (const b of $('.pvpresets').children) b.classList.toggle('on', +b.dataset.w === pvW);
+  }
+  function pvSend() {
+    if (!pvOpen || !pvLoaded || !pvFrame.contentWindow || !liveStyle) return;
+    const fonts = [...document.head.querySelectorAll('link[href*="fonts.googleapis.com"]')].map(l => l.href);
+    pvFrame.contentWindow.postMessage({ type: 'dt-live', css: liveStyle.textContent, fonts, overrides: config.overrides }, location.origin);
+  }
+  function pvSchedule() { if (pvOpen && !pvTimer) pvTimer = setTimeout(() => { pvTimer = null; pvSend(); }, 80); }
+  function pvFocus() {
+    if (!pvOpen || !pvLoaded || !pvFrame.contentWindow) return;
+    const sel = selected && document.contains(selected) ? currentSelector() : null;
+    if (sel === pvFocusSel) return;
+    pvFocusSel = sel;
+    if (sel) pvFrame.contentWindow.postMessage({ type: 'dt-focus', selector: sel }, location.origin);
+  }
+  function pvToggle(on = !pvOpen) {
+    pvOpen = on; localStorage.setItem(LS + 'pv-open', on ? '1' : '0');
+    $('.pvbtn').classList.toggle('on', on);
+    pvEl.hidden = !on;
+    if (on) {
+      if (!pvFrame.getAttribute('src')) {
+        const u = new URL(location.href); u.searchParams.set('dt-preview', '1');
+        pvLoaded = false; pvFrame.src = u.pathname + u.search + u.hash;
+      }
+      pvLayout(); pvSend();
+    } else { pvFrame.removeAttribute('src'); pvLoaded = false; pvFocusSel = null; }
+  }
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || e.source !== pvFrame.contentWindow || !e.data || e.data.type !== 'dt-preview-ready') return;
+    pvLoaded = true; pvSend(); pvFocusSel = null; pvFocus();
+  });
+  for (const [w, label] of PV_PRESETS) $('.pvpresets').append(h('button', { 'data-w': w, title: label, onclick: () => { pvW = w; pvSave(); pvLayout(); } }, String(w)));
+  $('.pvw').addEventListener('change', e => { pvW = Math.max(200, Math.min(3000, Math.round(+e.target.value) || pvW)); pvSave(); pvLayout(); });
+  $('.pvx').onclick = () => pvToggle(false);
+  $('.pvbtn').onclick = () => pvToggle();
+  $('.pvh').addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('button,input')) return;
+    e.preventDefault();
+    const ox = e.clientX - pvPos.x, oy = e.clientY - pvPos.y;
+    pvEl.classList.add('drag');
+    const mv = ev => { pvPos = { x: ev.clientX - ox, y: ev.clientY - oy }; pvLayout(); };
+    const up = () => { pvEl.classList.remove('drag'); removeEventListener('mousemove', mv, true); removeEventListener('mouseup', up, true); pvSave(); };
+    addEventListener('mousemove', mv, true); addEventListener('mouseup', up, true);
+  });
+  $('.pvgrip').addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, w0 = pvW, h0 = pvH, sc = pvScale, dim = $('.pvdim');
+    pvEl.classList.add('drag'); dim.style.display = 'block';
+    const mv = ev => {
+      pvW = Math.max(200, Math.min(3000, Math.round(w0 + (ev.clientX - sx) / sc))); pvH = h0 + (ev.clientY - sy);
+      pvLayout(); dim.textContent = `幅 ${pvW}px`;
+    };
+    const up = () => { pvEl.classList.remove('drag'); dim.style.display = 'none'; removeEventListener('mousemove', mv, true); removeEventListener('mouseup', up, true); pvSave(); };
+    addEventListener('mousemove', mv, true); addEventListener('mouseup', up, true);
+  });
+  window.addEventListener('resize', () => pvLayout());
+
   // ---------- 起動 ----------
   async function init() {
     document.body.append(hostEl);
@@ -2774,6 +2925,7 @@
       disableFileOverrides();
       applyPendingTexts();
       applyLive();
+      if (pvOpen) pvToggle(true); else $('.pvbtn').classList.remove('on');
       setStatus(s.overridesFound ? '' : `${config.overrides} はまだありません。保存すると作られます（HTMLに読み込みタグがあるか AI に確認してもらってください）。`);
     } catch (e) {
       setStatus('design-tuner のサーバーにつながりません: ' + e.message, 'err');
