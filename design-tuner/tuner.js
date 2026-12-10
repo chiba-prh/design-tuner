@@ -1266,6 +1266,8 @@
   };
   function setTranslate(x, y, sel, keepFields = false) {
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
+    // 消しても、ページ自身の CSS の translate が残るときは 0 と明示する（反転・回転と同じ考え方）
+    if (x === 0 && y === 0 && selected && getComputedStyle(selected).translate !== 'none' && getComputedStyle(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
     // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
     const r = rules[media][sel];
     if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
@@ -3100,7 +3102,9 @@
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
-    const { x, y } = parseTranslate(ruleFor(media, ctlSel).translate);
+    // パネルの指定が無いときは、ページ自身の CSS の translate から始める（0 から始めると、つかんだ瞬間に元の位置へ跳ぶ）
+    const own = ruleFor(media, ctlSel).translate ?? (media !== 'all' ? ruleFor('all', ctlSel).translate : undefined);
+    const { x, y } = parseTranslate(own != null ? own : getComputedStyle(selected).translate);
     elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: selected.getBoundingClientRect(), el: selected };
   }, true);
   document.addEventListener('mousemove', e => {
