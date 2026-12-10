@@ -1664,6 +1664,7 @@
   // 確定すると server が HTML の中から元の文章を探し、1か所だけなら HTML を直接書き換える。見つからなければ data/texts.json に記録（AI が反映）
   let editing = null;
   let beforeClick = null;
+  let beforeMulti = [];   // 1回目のクリックで範囲選択が外れる前の、範囲で選んでいた要素（ダブルクリックで文章を編集するとき、範囲を戻すため）
   let texts = [];
   const pagePath = () => location.pathname.endsWith('/') ? location.pathname + 'index.html' : location.pathname;
   function ensureEditStyle() {
@@ -1780,8 +1781,29 @@
       if (beforeClick && beforeClick !== selected && beforeClick.contains(e.target) && canCrop(beforeClick)) { selected = beforeClick; renderAll(); t = beforeClick; }
       if (t && canCrop(t) && (t.tagName === 'IMG' || !t.innerText.trim())) { e.preventDefault(); e.stopPropagation(); startCrop(t); return; }
     }
+    // 範囲選択で選んだ要素の中をダブルクリック → その要素の文章を編集（範囲選択はそのまま残す）
+    const inMulti = list => list.find(el => document.contains(el) && el.contains(e.target));
+    if (rangeMode) {   // 範囲選択モード中：動かさずにダブルクリックしたら編集（四角を描く操作と取り違えない）
+      const t = (isMulti() && inMulti(multiSel)) || (selected && selected.contains(e.target) ? selected : null) || pickAt(e);
+      suppressClick = false; rangeStart = null; $('.rangebox').style.display = 'none';
+      if (t && t.nodeType === 1 && t !== document.documentElement && t !== document.body) {
+        e.preventDefault(); e.stopPropagation();
+        setRangeMode(false);
+        startEdit(t);
+      }
+      return;
+    }
     if (!selecting) {
-      if (selected && selected.contains(e.target)) { e.preventDefault(); e.stopPropagation(); startEdit(selected); }
+      const t = isMulti() ? inMulti(multiSel) : (selected && selected.contains(e.target) ? selected : null);
+      if (t) { e.preventDefault(); e.stopPropagation(); startEdit(t); }
+      return;
+    }
+    if (beforeMulti.length > 1 && inMulti(beforeMulti)) {   // 選択モード中に範囲選択の中をダブルクリック：1回目のクリックで外れた範囲を戻してから編集
+      e.preventDefault(); e.stopPropagation();
+      const t = inMulti(beforeMulti);
+      multiSel = beforeMulti.slice(); selected = multiSel[0]; scope = 'multi'; beforeMulti = [];
+      renderAll(); updateBoxes();
+      startEdit(t);
       return;
     }
     e.preventDefault(); e.stopPropagation();
@@ -2736,6 +2758,7 @@
     const el = pickAt(e);
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     beforeClick = selected;
+    beforeMulti = isMulti() ? multiSel.slice() : [];
     if (el !== selected) pushSel();
     selected = el; scope = 'one'; childTrail = []; multiSel = [];
     media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
@@ -2784,6 +2807,11 @@
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
     const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
+    // 範囲選択中に Enter：選んだ要素のうち最初の文字要素で文章の編集を始める（Figma の Enter と同じ感覚）
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && e.keyCode !== 229 && isMulti() && !(shadow.activeElement && shadow.activeElement.tagName === 'BUTTON')) {
+      const t = multiSel.find(el => document.contains(el) && !isNoText(el) && (el.textContent || '').trim());
+      if (t) { e.preventDefault(); e.stopPropagation(); startEdit(t); return; }
+    }
     // Delete / Backspace：選んでいる要素を消す（入力欄・文章の編集中・修飾キー付きは普通の動作のまま）
     if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && selected) {
       if (deleteSelected()) { e.preventDefault(); e.stopPropagation(); return; }
