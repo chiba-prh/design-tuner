@@ -47,7 +47,7 @@
     addEventListener('message', e => {
       if (e.origin !== location.origin || e.source !== parent) return;
       const d = e.data || {};
-      if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector); else if (d.type === 'dt-scroll') syncScroll(d);
+      if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector); else if (d.type === 'dt-scroll') syncScroll(d); else if (d.type === 'dt-scrollto') scrollTo({ top: d.y || 0, behavior: 'auto' });
     });
     const ready = () => parent.postMessage({ type: 'dt-preview-ready' }, location.origin);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
@@ -298,6 +298,7 @@
     <div class="mboxes"></div>
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
+    <div class="bands"></div>
     <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><span class="rhsize"></span></div>
     <div class="box drop"><span class="tag"></span></div>
     <div class="guide gv"></div><div class="guide gh"></div>
@@ -572,6 +573,12 @@
     @keyframes dtdots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
     .aistate.busy{animation:dtpulse 1.4s ease-in-out infinite}
     .box{position:fixed;pointer-events:none;display:none}
+    .bands{position:fixed;inset:0;pointer-events:none}
+    .bandh{position:fixed;height:14px;margin-top:-7px;cursor:ns-resize;pointer-events:auto;display:none;touch-action:none;z-index:2}
+    .bandh i{position:absolute;left:0;right:0;top:6px;border-top:2px dashed #1f6feb}
+    .bandh b{position:absolute;right:8px;top:0;height:14px;line-height:14px;background:#1f6feb;color:#fff;font-size:11px;padding:0 6px;border-radius:7px;font-weight:700}
+    .bandh em{position:absolute;left:8px;top:-22px;background:rgba(31,35,40,.9);color:#fff;font-style:normal;font-size:11px;padding:2px 8px;border-radius:6px;white-space:nowrap;display:none}
+    .bandh.on em{display:block}.bandh:hover i,.bandh.on i{border-top-color:#0b4bb3}
     .rh{position:fixed;pointer-events:none;display:none}
     .rh i{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid #1f6feb;border-radius:2px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);z-index:1}
     .rh i[data-h=tl]{left:0;top:0;cursor:nwse-resize}.rh i[data-h=tr]{left:100%;top:0;cursor:nesw-resize}
@@ -2231,7 +2238,7 @@
   }
   async function pollAI() {
     try {
-      const a = await (await fetch(API + '/__tuner/ai')).json();
+      const a = await (await fetch(API + '/__tuner/ai?page=' + encodeURIComponent(pagePath()))).json();
       aiAuto = a.mode === 'claude' || (a.mode === 'monitor' && a.watching);
       const st = $('.aistate');
       st.title = '';
@@ -2251,13 +2258,18 @@
           else showReloadNotice('パネルが新しくなりました。保存するか元に戻してから再読み込みしてください。');
         }
       }
+      // AI などが HTML・CSS を直接書き換えたら、スマホ・iPad のプレビューだけ読み直す（親のページは読み直さない）
+      if (a.pageMtimes) {
+        if (loadedPageMtimes && a.pageMtimes !== loadedPageMtimes) pvReloadAll();
+        loadedPageMtimes = a.pageMtimes;
+      }
       if (loadedMtimes && a.mtimes !== loadedMtimes && !a.working && !fileNoticeShown) {
         fileNoticeShown = true;
         showReloadNotice('AI がファイルを更新しました。再読み込みすると反映されます。');
       }
     } catch {}
   }
-  let fileNoticeShown = false;
+  let fileNoticeShown = false, loadedPageMtimes = '';
   async function pollRequests() {
     if (collapsed) return;
     pollAI();
@@ -2325,9 +2337,10 @@
     drawGroupBoxes();
     drawRefBoxes();
     drawMultiBoxes();
-    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; return; }
+    if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; bandEls.forEach(n => { if (!n.classList.contains('on')) n.style.display = 'none'; }); return; }
     place(selected, selBox);
     placeHandles();
+    placeBands();
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = selected.getBoundingClientRect();
     const cs = getComputedStyle(selected);
@@ -2338,6 +2351,91 @@
       borderWidth: `${mt}px ${mr}px ${mb}px ${ml}px` });
     Object.assign(pBox.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
       borderWidth: `${pt}px ${pr}px ${pb}px ${pl}px` });
+  }
+  // ---------- 背景の色の境目（2色の帯など、linear-gradient の px の境目）をドラッグで動かす ----------
+  const bandsEl = $('.bands'), bandEls = [];
+  const splitTop = str => { const out = []; let d = 0, cur = ''; for (const ch of str) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && d === 0) { out.push(cur.trim()); cur = ''; } else cur += ch; } if (cur.trim()) out.push(cur.trim()); return out; };
+  // 要素の背景（computed）にある、縦向き linear-gradient の「色が切り替わる px の位置」を集める
+  function hardStops(el) {
+    const bg = getComputedStyle(el).backgroundImage;
+    if (!bg || !bg.includes('linear-gradient(')) return [];
+    const out = [];
+    for (const layer of splitTop(bg)) {
+      const m = layer.match(/^linear-gradient\((.*)\)$/s);
+      if (!m) continue;
+      let parts = splitTop(m[1]);
+      if (/^(to |-?[\d.]+(deg|turn|rad|grad))/.test(parts[0])) {
+        if (!/^(to bottom|180deg)$/.test(parts[0])) continue;   // 縦向き（上→下）だけ
+        parts = parts.slice(1);
+      }
+      const stops = parts.map(p => { const mm = p.match(/^(.*?)\s+(-?[\d.]+)(px|%)$/); return mm ? { pos: +mm[2], u: mm[3] } : { pos: null, u: '' }; });
+      for (let i = 0; i < stops.length - 1; i++) if (stops[i].u === 'px' && stops[i + 1].u === 'px' && stops[i].pos > 0 && stops[i + 1].pos <= stops[i].pos &&   // 次の色が同じ位置（または前より手前）から始まる＝くっきり切り替わる
+         !out.some(o => o.px === stops[i].pos)) out.push({ px: stops[i].pos, layer, bg });
+    }
+    return out;
+  }
+  // 境目の値を決めている CSS 変数（background / background-image の中の var(--名前) で、いまの値がその px と同じもの）を探す
+  function bandVarFor(el, px) {
+    const names = new Set();
+    const walk = list => {
+      for (const r of list) {
+        if (r.cssRules && !r.selectorText) { walk(r.cssRules); continue; }
+        if (!r.selectorText || !r.cssText) continue;
+        let ok = false; try { ok = el.matches(r.selectorText); } catch {}
+        if (!ok) continue;
+        for (const d of r.cssText.matchAll(/background(?:-image)?\s*:[^;}]*/g)) for (const v of d[0].matchAll(/var\(\s*(--[\w-]+)/g)) names.add(v[1]);
+      }
+    };
+    for (const sh of document.styleSheets) {
+      if (sh.ownerNode && sh.ownerNode.id === '__dt-live') continue;
+      try { walk(sh.cssRules); } catch {}
+    }
+    const cs = getComputedStyle(el);
+    for (const n of names) if (parseFloat(cs.getPropertyValue(n)) === px && /px\s*$/.test(cs.getPropertyValue(n).trim())) return n;
+    return null;
+  }
+  let bandDrag = null;
+  function placeBands() {
+    const el = selected;
+    const ok = el && document.contains(el) && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && !cropping;
+    const stops = ok ? hardStops(el) : [];
+    if (bandDrag && bandDrag.stops && !ok) bandDrag = null;
+    while (bandEls.length < stops.length) {
+      const i = bandEls.length;
+      const lab = h('em', {}), node = h('div', { class: 'bandh', title: 'ドラッグで色の境目を動かす（Shift で10px ずつ）' }, h('i'), h('b', {}, '↕'), lab);
+      node._lab = lab;
+      node.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || !selected || !ctlSel) return;
+        const cur = hardStops(selected)[i]; if (!cur) return;
+        bandDrag = { i, y0: e.clientY, v0: cur.px, bg0: cur.bg, name: bandVarFor(selected, cur.px), sel: ctlSel };
+        node.setPointerCapture(e.pointerId); node.classList.add('on'); lab.textContent = `色の境目 ${cur.px}px`;
+        e.preventDefault(); e.stopPropagation();
+      });
+      node.addEventListener('pointermove', e => {
+        if (!bandDrag || bandDrag.i !== i) return;
+        let v = bandDrag.v0 + (e.clientY - bandDrag.y0);
+        v = e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v);
+        v = Math.max(0, v);
+        if (bandDrag.name) setProp(bandDrag.name, v + 'px', bandDrag.sel);
+        else setProp('background-image', bandDrag.bg0.split(`${bandDrag.v0}px`).join(`${v}px`), bandDrag.sel);
+        lab.textContent = `色の境目 ${v}px`;
+        updateBoxes();
+      });
+      const end = () => {
+        if (!bandDrag || bandDrag.i !== i) return;
+        const how = bandDrag.name ? `（${bandDrag.name} を変えました）` : '';
+        bandDrag = null; node.classList.remove('on');
+        renderAll(); updateBoxes();
+        setStatus(`色の境目を動かしました${how}。保存すると CSS に書き込みます。`, 'ok');
+      };
+      node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
+      bandEls.push(node); bandsEl.append(node);
+    }
+    const r = ok ? el.getBoundingClientRect() : null;
+    bandEls.forEach((node, i) => {
+      if (!r || !stops[i]) { node.style.display = 'none'; return; }
+      Object.assign(node.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + el.clientTop + stops[i].px + 'px' });
+    });
   }
   // ---------- 選んだ要素の端のつまみで大きさを変える（画像は縦横比そのまま） ----------
   const rh = $('.rh');
@@ -3067,6 +3165,16 @@
   }
   let pvRaf = 0;
   window.addEventListener('scroll', () => { if (pvOpen && pvSync && !pvRaf) pvRaf = requestAnimationFrame(() => { pvRaf = 0; pvScrollSend(); }); }, { passive: true });
+  // プレビューを読み直す（同じスクロール位置に戻す：連動 ON なら親の位置、OFF ならその画面自身の位置）
+  function pvReloadAll() {
+    if (!pvOpen) return;
+    for (const v of pvShown()) {
+      if (!v.frame || !v.frame.contentWindow) continue;
+      try { v.restoreY = v.frame.contentWindow.scrollY; } catch { v.restoreY = null; }
+      v.loaded = false; v.focusSel = null;
+      try { v.frame.contentWindow.location.reload(); } catch { v.frame.src = v.frame.src; }
+    }
+  }
   function pvToggle(on = !pvOpen) {
     pvOpen = on; localStorage.setItem(LS + 'pv-open', on ? '1' : '0');
     $('.pvbtn').classList.toggle('on', on);
@@ -3078,7 +3186,11 @@
     if (e.origin !== location.origin || !e.data || e.data.type !== 'dt-preview-ready') return;
     const v = pvShown().find(x => x.frame && x.frame.contentWindow === e.source);
     if (!v) return;
-    v.loaded = true; v.focusSel = null; pvSend(); pvFocus(); pvScrollSend();
+    v.loaded = true; v.focusSel = null; pvSend(); pvFocus();
+    if (v.restoreY != null && !pvSync) {   // 読み直したあとは、前のスクロール位置へ（画像の読み込みで高さが変わるので少し待ってもう一度）
+      const y = v.restoreY, go = () => { try { v.frame.contentWindow.postMessage({ type: 'dt-scrollto', y }, location.origin); } catch {} };
+      go(); setTimeout(go, 600); v.restoreY = null;
+    } else { v.restoreY = null; pvScrollSend(); setTimeout(pvScrollSend, 600); }
   });
   for (const [v, label] of [['ph', 'スマホ'], ['ip', 'iPad'], ['both', '両方']]) $('.pvshow').append(h('button', { 'data-v': v, onclick: () => { pvShow = v; pvSave(); pvBuild(); pvLayout(); pvSend(); } }, label));
   $('.pvsync').addEventListener('change', e => { pvSync = e.target.checked; pvSave(); if (pvSync) pvScrollSend(); });

@@ -83,6 +83,24 @@ async function fileMtimes(...files) {
   for (const f of files) { try { out.push((await fsp.stat(f)).mtimeMs); } catch { out.push(0); } }
   return out.join(',');
 }
+// 編集中のページの HTML と、その HTML が読み込む CSS（ROOT の中だけ。tokens・tuner.css はパネル自身が書くので除く）。AI などが直接書き換えたらプレビューを読み直すために、更新時刻を返す
+async function pageFileMtimes(page, skip = []) {
+  let file;
+  try { file = path.join(ROOT, decodeURIComponent(String(page || ''))); } catch { return ''; }
+  if (file.endsWith(path.sep) || (!/\.html?$/i.test(file) && fs.existsSync(file) && fs.statSync(file).isDirectory())) file = path.join(file, 'index.html');
+  if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return '';
+  const html = await readText(file);
+  if (html == null) return '';
+  const files = [file];
+  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!/rel\s*=\s*["']?stylesheet/i.test(m[0])) continue;
+    const href = (m[0].match(/href\s*=\s*["']([^"']+)["']/i) || [])[1];
+    if (!href || /^(https?:)?\/\//i.test(href) || href.startsWith('data:')) continue;
+    let f; try { f = path.join(href.startsWith('/') ? ROOT : path.dirname(file), decodeURIComponent(href.split(/[?#]/)[0])); } catch { continue; }
+    if (f.startsWith(ROOT) && !skip.includes(f) && !files.includes(f)) files.push(f);
+  }
+  return fileMtimes(...files);
+}
 async function readText(p) { try { return await fsp.readFile(p, 'utf8'); } catch { return null; } }
 async function readJson(p, fallback) { try { return JSON.parse(await fsp.readFile(p, 'utf8')); } catch { return fallback; } }
 // 書き換える前のファイルを data/backup/ に残す（直近 30 個）
@@ -527,7 +545,7 @@ async function handleApi(req, res, pathname) {
     const reqs = await readRequests();
     return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing' || isAcked(r)),
       running: ai.running, lastEnd: ai.lastEnd, lastCode: ai.lastCode, error: ai.error,
-      mtimes: await fileMtimes(tokensPath, overridesPath), toolVer: await toolVersion() });
+      mtimes: await fileMtimes(tokensPath, overridesPath), pageMtimes: await pageFileMtimes(new URL(req.url, 'http://x').searchParams.get('page'), [tokensPath, overridesPath]), toolVer: await toolVersion() });
   }
   if (pathname === '/__tuner/tool-repo' && req.method === 'GET') {
     return send(res, 200, await toolRepoState());
