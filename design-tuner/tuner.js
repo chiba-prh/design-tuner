@@ -1687,7 +1687,7 @@
     if (!(a.textContent || '').trim() || r.width * r.height > window.innerWidth * window.innerHeight * 0.5) return el;
     return a;
   }
-  const EDIT_HINT = 'Shift+Enter で改行／Enter で確定／Esc で取り消し';
+  const EDIT_HINT = 'Enter で改行／⌘Enter か枠の外クリックで確定／Esc で取り消し';
   function placeEditLabel() {
     const lb = $('.editlabel');
     if (!editing || !editing.el.isConnected) { lb.style.display = 'none'; return; }
@@ -1733,8 +1733,9 @@
   }
   function onEditKey(e) {
     if (!editing) return;
-    if (e.key === 'Enter' && e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); insertBreak(); }
-    else if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); editing.el.blur(); }   // Enter・⌘Enter・Ctrl+Enter で確定
+    const composing = e.isComposing || e.keyCode === 229;   // 日本語入力の変換中の Enter は、変換の確定に使われるので触らない
+    if (e.key === 'Enter' && !composing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); editing.el.blur(); }   // ⌘Enter・Ctrl+Enter で確定
+    else if (e.key === 'Enter' && !composing) { e.preventDefault(); insertBreak(); }   // Enter・Shift+Enter で改行
     else if (e.key === 'Escape') { e.preventDefault(); editing.cancel = true; editing.el.blur(); }
     e.stopPropagation();
   }
@@ -2729,6 +2730,14 @@
     if (!(selecting || groupAdding || pickingForChat) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
     const el = pickAt(e);
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
+  }, true);
+  // 文章の編集中に、編集している枠の外（パネル以外）を押したら、選択モードの ON/OFF に関係なく確定するだけ（同じクリックで要素は選ばない）
+  document.addEventListener('mousedown', e => {
+    if (!editing || e.button !== 0 || inPanel(e) || editing.el.contains(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    editing.el.blur();   // → commitEdit
+    suppressClick = true;
+    document.addEventListener('mouseup', () => setTimeout(() => { suppressClick = false; }, 0), { once: true, capture: true });
   }, true);
   const block = e => {
     if (editing && editing.el.contains(e.target)) return;
