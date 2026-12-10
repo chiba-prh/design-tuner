@@ -858,7 +858,7 @@
       h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Q キーで切り替え・Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択', h('kbd', {}, 'Q')),
       h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc・⌘⇧A / Ctrl+Shift+A でも外せます）', onclick: () => clearSelection() }, '選択解除'),
-      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
+      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む（Optionで文字・画像だけ）／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
     '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" stroke-dasharray="2.5 2"/><rect x="5" y="5" width="6" height="6" fill="currentColor" stroke="none" opacity=".35"/></svg>';
@@ -872,7 +872,7 @@
     $('.rangebox').style.display = 'none';
     renderAll();
   }
-  // 範囲選択の対象は「画像」と「テキスト」だけ（セクションや大きなブロックは選ばない。大きなまとまりは親要素を選ぶで）
+  // 範囲選択の対象は「画像」と「テキスト」、それに四角にまるごと入った「枠」（背景・線・影のあるカードなど）。セクションや大きなブロックは選ばない（大きなまとまりは親要素を選ぶで）
   const RANGE_MEDIA = /^(IMG|SVG|VIDEO|CANVAS|IFRAME)$/i;
   const BLOCKY = 'img, picture, svg, video, canvas, iframe, section, article, header, footer, nav, main, aside, div, figure, ul, ol, dl, table, form';
   const isContent = el => {
@@ -881,15 +881,27 @@
     const ownText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
     return ownText && !el.querySelector(BLOCKY);
   };
-  function pickInRect(x1, y1, x2, y2) {
+  // 「見た目の枠」を持つ要素（背景色・背景画像・線・影のどれかがある）。範囲選択では、四角にまるごと入っているときだけ選ぶ
+  const BOX_SKIP = /^(SECTION|HEADER|FOOTER|MAIN|ARTICLE|BODY|HTML)$/i;
+  const clear = c => !c || c === 'transparent' || /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)$/.test(c);
+  const isBox = el => {
+    if (BOX_SKIP.test(el.tagName) || el.closest('svg')) return false;
+    const cs = getComputedStyle(el);
+    if (!clear(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== 'none')) return true;
+    if (cs.boxShadow && cs.boxShadow !== 'none') return true;
+    return ['Top', 'Right', 'Bottom', 'Left'].some(s => parseFloat(cs['border' + s + 'Width']) > 0 && cs['border' + s + 'Style'] !== 'none' && !clear(cs['border' + s + 'Color']));
+  };
+  function pickInRect(x1, y1, x2, y2, withBoxes = true) {
     const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
     const hits = [];
     for (const el of document.body.querySelectorAll('*')) {
       if (el === hostEl || hostEl.contains(el) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SOURCE|BR)$/.test(el.tagName)) continue;
-      if (!isContent(el)) continue;
+      const content = isContent(el);
+      if (!content && !withBoxes) continue;
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       if (r.right < L || r.left > R || r.bottom < T || r.top > B) continue;   // 当たっていない
+      if (!content && !(r.left >= L && r.right <= R && r.top >= T && r.bottom <= B && isBox(el))) continue;   // 枠は、四角にまるごと入っているときだけ
       if (r.width * r.height > window.innerWidth * window.innerHeight * 0.5) continue;   // 画面の半分を超える大きな要素は選ばない
       const cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
@@ -2516,7 +2528,7 @@
     $('.rangebox').style.display = 'none';
     suppressClick = true;
     if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 6) return;   // ほぼ動いていなければ何もしない
-    const els = pickInRect(st.x, st.y, e.clientX, e.clientY);
+    const els = pickInRect(st.x, st.y, e.clientX, e.clientY, !e.altKey);   // Option（Alt）を押していれば枠は無視して文字・画像だけ
     const wasComposing = composing();
     rangeMode = false; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = '';
     try { window.getSelection().removeAllRanges(); } catch {}
