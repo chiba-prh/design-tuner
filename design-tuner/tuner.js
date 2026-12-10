@@ -517,6 +517,7 @@
     .ctl input[type=range]:focus{outline:2px solid #1f6feb55;border-radius:4px}
     .ctl .in.move{gap:4px}.ctl .in.move span{color:#57606a;font-size:11px}.ctl .in.move input{width:56px;flex:1}
     h4.quick{color:#1f6feb}
+    .ctl .znum{flex:none;width:38px;text-align:right;font-size:11px;color:#57606a}.btnrow{display:flex;margin:2px 0}.btnrow .btn{flex:1}
     .flip{display:flex;gap:6px;margin:8px 0}.flip .btn{flex:1}.flip .btn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .capmax{font-size:10px;color:#8c959f;text-align:right;line-height:1;margin-top:-1px}
     .ctl .stack{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -1580,6 +1581,7 @@
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
+    if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
     main.append(rotateControl(sel));
     main.append(moveControl(sel));
@@ -2911,33 +2913,76 @@
     setProp('background-size', `${Math.round(nw * cv * k * 10) / 10}px ${Math.round(nh * cv * k * 10) / 10}px`, c.sel);
     return k;
   }
+  // 写真の拡大の共通の入り口（スライダー・ホイール・＋−キー）。いまの拡大・ずれは computed から読み戻す
+  const bgImCache = new WeakMap();
+  function bgImOf(el) {
+    const u = (getComputedStyle(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || '';
+    let im = bgImCache.get(el);
+    if (!im || im._u !== u) { im = new Image(); im._u = u; im.src = u; bgImCache.set(el, im); }
+    return im;
+  }
+  function zoomState(el) {
+    if (el.tagName === 'IMG') { const z = zoomOf(el); return z || { k: 1, tx: 0, ty: 0 }; }
+    const c = { el, im: bgImOf(el) }, m = getComputedStyle(el).backgroundSize.match(/^([\d.]+)px/);
+    if (m && c.im.naturalWidth) { const { nw, cv } = bgCoverSize(c); return { k: Math.min(ZMAX, Math.max(ZMIN, +m[1] / (nw * cv))), tx: 0, ty: 0 }; }
+    return { k: 1, tx: 0, ty: 0 };
+  }
+  // 枠の大きさを今のままに固定してから cover にする（縦横比を崩して伸ばしていた画像も、切り取りに変わる）
+  function ensureCover(el, sel) {
+    const cs = getComputedStyle(el);
+    if (el.tagName === 'IMG') {
+      if (cs.objectFit !== 'cover') { const r = boxRect(el); setProp('width', Math.round(r.width) + 'px', sel); setProp('height', Math.round(r.height) + 'px', sel); setProp('object-fit', 'cover', sel); }
+    } else if (cs.backgroundSize === 'auto' || cs.backgroundSize === 'auto auto') setProp('background-size', 'cover', sel);
+  }
+  function zoomTo(el, sel, k) {
+    const cur = zoomState(el);
+    ensureCover(el, sel);
+    k = Math.min(ZMAX, Math.max(ZMIN, k));
+    let st;
+    if (el.tagName === 'IMG') { const f = cur.k > 0 ? k / cur.k : 1; st = setImgZoom(el, sel, k, cur.tx * f, cur.ty * f); }
+    else st = { k: setBgZoom({ el, sel, im: bgImOf(el) }, k), tx: 0, ty: 0 };
+    if (cropping && cropping.el === el) { cropping.k = st.k; cropping.tx = st.tx; cropping.ty = st.ty; }
+    syncZoomUI(st.k);
+    updateBoxes();
+    return st;
+  }
+  // 要素タブの「写真の拡大」スライダー
+  let zoomUI = null;
+  function syncZoomUI(k) {
+    if (!zoomUI || !zoomUI.range.isConnected) return;
+    const v = Math.round(k * 100);
+    zoomUI.range.value = v; zoomUI.num.textContent = v + '%'; zoomUI.row.classList.toggle('changed', v > 100);
+  }
+  function zoomControl(sel, el) {
+    const k0 = zoomState(el).k, v0 = Math.round(k0 * 100);
+    const range = h('input', { type: 'range', min: 100, max: 400, step: 1, value: v0, title: '写真だけを拡大（枠の大きさは変わりません）。100%で元の大きさ' });
+    const num = h('span', { class: 'znum' }, v0 + '%');
+    const row = h('div', { class: 'ctl' + (v0 > 100 ? ' changed' : '') },
+      h('div', { class: 'lab' }, '写真の拡大', h('small', {}, el.tagName === 'IMG' ? 'transform' : 'background-size')),
+      h('div', { class: 'in' }, range, num),
+      h('button', { class: 'reset', title: '元の大きさに戻す（100%）', onclick: () => { zoomTo(el, sel, 1); setStatus('写真の拡大を元に戻しました。', 'ok'); } }, '↺'));
+    range.addEventListener('input', () => {
+      const st = zoomTo(el, sel, +range.value / 100);
+      setStatus(`写真を ${Math.round(st.k * 100)}% に拡大しています。保存すると CSS に書き込みます。`, 'ok');
+    });
+    zoomUI = { range, num, row };
+    return h('div', {}, row,
+      h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { zoomTo(el, sel, 1); setStatus('写真の拡大を元に戻しました。', 'ok'); } }, '元に戻す')),
+      h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' }, '写真の位置は、写真をダブルクリック（トリミング）してドラッグ'));
+  }
   function cropZoomBy(f, reset) {
     const c = cropping; if (!c) return;
-    const k0 = c.k, k = reset ? 1 : k0 * f;
-    if (c.isImg) {
-      const nz = setImgZoom(c.el, c.sel, k, (c.tx || 0) * (k0 > 0 ? Math.min(ZMAX, Math.max(ZMIN, k)) / k0 : 1), (c.ty || 0) * (k0 > 0 ? Math.min(ZMAX, Math.max(ZMIN, k)) / k0 : 1));
-      c.k = nz.k; c.tx = nz.tx; c.ty = nz.ty;
-    } else c.k = setBgZoom(c, k);
-    rh.querySelector('.rhsize').textContent = `拡大 ${Math.round(c.k * 100)}%`;
+    const st = zoomTo(c.el, c.sel, reset ? 1 : c.k * f);
+    rh.querySelector('.rhsize').textContent = `拡大 ${Math.round(st.k * 100)}%`;
     rh.classList.add('on'); clearTimeout(c.zt); c.zt = setTimeout(() => { if (!cropDrag) rh.classList.remove('on'); }, 900);
-    updateBoxes();
   }
   function startCrop(el) {
     if (!ctlSel) return;
     const isImg = el.tagName === 'IMG';
-    const cs = getComputedStyle(el);
-    if (isImg) {
-      const r = el.getBoundingClientRect();
-      // 枠の大きさを今のままに固定してから cover にする（縦横比を崩して伸ばしていた画像も、切り取りに変わる）
-      if (cs.objectFit !== 'cover') { setProp('width', Math.round(r.width) + 'px', ctlSel); setProp('height', Math.round(r.height) + 'px', ctlSel); setProp('object-fit', 'cover', ctlSel); }
-    } else if (cs.backgroundSize === 'auto' || cs.backgroundSize === 'auto auto') setProp('background-size', 'cover', ctlSel);
+    ensureCover(el, ctlSel);
     cropping = { el, sel: ctlSel, isImg, k: 1, tx: 0, ty: 0 };
-    if (isImg) { const z = zoomOf(el); if (z) Object.assign(cropping, z); }
-    else {
-      const im = new Image(); im.src = (cs.backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || ''; cropping.im = im;
-      const m = cs.backgroundSize.match(/^([\d.]+)px/);
-      if (m && im.naturalWidth) { const { nw, cv } = bgCoverSize(cropping); cropping.k = Math.min(ZMAX, Math.max(ZMIN, +m[1] / (nw * cv))); }
-    }
+    if (!isImg) cropping.im = bgImOf(el);
+    Object.assign(cropping, zoomState(el));
     rh.classList.add('crop');
     hostEl.shadowRoot.activeElement?.blur();   // 指示欄などに入力の印が残っていると、＋−0 のキーが効かないので外す
     document.documentElement.style.cursor = 'grab';
