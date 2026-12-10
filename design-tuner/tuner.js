@@ -703,6 +703,36 @@
   $('.undo').onclick = undo;
   $('.save').onclick = save;
 
+  // 選んだ要素の文字を集める（ページ上の並び順・入れ子は外側だけ・パネル自身は除く）
+  function collectText(els) {
+    const list = els.filter(e => e && document.contains(e) && e !== hostEl && !hostEl.contains(e) && !e.closest('.__dt-dropped'));
+    const outer = list.filter(e => !list.some(o => o !== e && o.contains(e)));
+    outer.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+    const textOf = el => {
+      if (el.tagName === 'IMG') { const alt = (el.getAttribute('alt') || '').trim(); return alt ? `[画像：${alt}]` : ''; }
+      if (el.contains(hostEl)) return [...el.children].filter(c => c !== hostEl).map(textOf).filter(Boolean).join('\n');
+      return (el.innerText || '').trim();
+    };
+    return outer.map(textOf).filter(Boolean).join('\n');
+  }
+  async function writeClipboard(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    return ok;
+  }
+  async function copySelectedText() {
+    const els = isMulti() ? multiSel : (selected ? [selected] : []);
+    const text = collectText(els);
+    if (!text) { setStatus('コピーできる文字がありませんでした（画像だけ・空の要素など）', 'err'); return ''; }
+    const ok = await writeClipboard(text);
+    setStatus(ok ? `テキストをコピーしました（${text.length}文字）` : 'コピーできませんでした。もう一度お試しください', ok ? 'ok' : 'err');
+    return ok ? text : '';
+  }
   function setStatus(msg, kind = '') { const s = $('.status'); s.textContent = msg; s.className = 'status ' + kind; }
   function updateFooter() {
     const dirty = isDirty();
@@ -1212,6 +1242,7 @@
       opts.append(h('div', { class: 'seg' },
         h('button', { class: 'on' }, `範囲で選んだ ${multiSel.length}個`),
         h('button', { onclick: () => { scope = 'one'; multiSel = []; renderAll(); updateBoxes(); } }, '1つ目だけにする')));
+      opts.append(h('button', { class: 'btn', title: '選んだ要素の文字をコピーします（⌘C / Ctrl+C でも）', onclick: () => copySelectedText() }, 'テキストをコピー'));
       opts.append(h('button', { class: 'btn', onclick: () => {
         const g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
         groups.push(g);
@@ -2570,6 +2601,10 @@
     // やり直し：Shift+Cmd+Z（Mac）／Ctrl+Shift+Z・Ctrl+Y（Windows）
     if ((e.ctrlKey || e.metaKey) && ((e.shiftKey && e.key.toLowerCase() === 'z') || (!e.shiftKey && e.key.toLowerCase() === 'y')) && (!typing || askUntyped)) { e.preventDefault(); redo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+    // ⌘C / Ctrl+C：選んでいる要素の文字をコピー（入力欄・文字を選択中は普通のコピーのまま）
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && !collapsed && (selected || isMulti()) && !typing
+      && !(document.activeElement && document.activeElement.isContentEditable && document.activeElement !== hostEl)
+      && !(window.getSelection && String(window.getSelection()).length)) { e.preventDefault(); copySelectedText(); }
     const altC = e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC';
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
