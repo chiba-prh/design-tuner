@@ -339,7 +339,7 @@
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <div class="bands"></div>
     <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
-    <div class="box drop"><span class="tag"></span></div>
+    <div class="dphs"></div><div class="box drop"><span class="tag"></span></div>
     <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
@@ -645,6 +645,10 @@
     .rh.crop{outline:2px solid #f0379a;outline-offset:0}.rh.crop i{border-color:#f0379a}
     .rhsize{position:absolute;right:0;bottom:-26px;background:#1f6feb;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:0 6px;border-radius:4px;white-space:nowrap;display:none}
     .rh.on .rhsize{display:block}
+    .dphs{position:fixed;left:0;top:0;pointer-events:none}
+    .dph{position:fixed;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid #1f6feb;border-radius:2px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);cursor:nwse-resize;touch-action:none}
+    .dph em{position:absolute;right:0;top:16px;background:#1f6feb;color:#fff;font:normal 11px/1.6 system-ui,sans-serif;padding:0 6px;border-radius:4px;white-space:nowrap;display:none}
+    .dph.on em{display:block}
     .guide{position:fixed;pointer-events:none;display:none;background:#f0379a;z-index:3}
     .guide.gv{width:1px}.guide.gh{height:1px}
     .box.drop{border:2px dashed #8250df;background:rgba(130,80,223,.08)}
@@ -2482,7 +2486,46 @@
       wrap.append(b);
     });
   }
+  // 置いた仮の画像の右下につまみ（大きさ変更）。画像ごとに1つ、動かす・スクロールに合わせて付け直す
+  function placePvHandles() {
+    const box = $('.dphs');
+    const imgs = [...document.querySelectorAll('img.__dt-dropped')];
+    for (const hd of [...box.children]) if (!imgs.includes(hd._pv)) hd.remove();
+    for (const pv of imgs) {
+      let hd = [...box.children].find(x => x._pv === pv);
+      if (!hd) {
+        hd = h('div', { class: 'dph', title: 'ドラッグで大きさを変える（縦横比はそのまま）' }, h('em'));
+        hd._pv = pv; box.append(hd);
+        let st = null;
+        hd.addEventListener('pointerdown', e => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation();
+          const r = pv.getBoundingClientRect();
+          st = { x: e.clientX, y: e.clientY, w: r.width, k: r.width / Math.max(1, r.height) };
+          hd.setPointerCapture(e.pointerId); hd.classList.add('on');
+        });
+        hd.addEventListener('pointermove', e => {
+          if (!st) return;
+          // 中心は動かさない（translate(-50%,-50%) なので幅だけ変える）。つまみがポインタに付いてくるよう、幅の変化は動かした量の2倍（縦横の大きいほうに合わせる）
+          const w = Math.max(24, Math.round(st.w + 2 * (Math.abs(e.clientX - st.x) >= Math.abs((e.clientY - st.y) * st.k) ? e.clientX - st.x : (e.clientY - st.y) * st.k)));
+          pv.style.maxWidth = 'none'; pv.style.width = w + 'px'; pv.style.height = 'auto';
+          hd.querySelector('em').textContent = `${w} × ${Math.round(w / st.k)}`;
+          placePvHandles();
+        });
+        const end = () => {
+          if (!st) return;
+          st = null; hd.classList.remove('on');
+          suppressClick = true;
+          if (pv._onMoved) pv._onMoved();
+        };
+        hd.addEventListener('pointerup', end); hd.addEventListener('pointercancel', end);
+      }
+      const r = pv.getBoundingClientRect();
+      hd.style.left = r.right + 'px'; hd.style.top = r.bottom + 'px';
+    }
+  }
   function updateBoxes() {
+    placePvHandles();
     pvFocus();
     pvSelState();
     if (editing) placeEditLabel();
@@ -2818,8 +2861,24 @@
     }
     return { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
   }
+  // 背景の色が切り替わる横の線（ページ上の y）。広い要素の背景の上端・下端と、縦グラデーションのくっきりした境目
+  function colorEdges(skip) {
+    const ys = [], W = Math.min(300, innerWidth * .3);
+    const opaque = cs => { const m = cs.backgroundColor.match(/rgba?\(([^)]+)\)/); const a = m ? m[1].split(',')[3] : null; return (m && (a === undefined || +a > 0.05)) || cs.backgroundImage !== 'none'; };
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el === hostEl || hostEl.contains(el) || (skip && (skip === el || skip.contains(el))) || el.classList.contains('__dt-dropped')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < W || r.height < 8) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || !opaque(cs)) continue;
+      ys.push(r.top + scrollY, r.bottom + scrollY);
+      for (const h of hardStops(el)) ys.push(r.top + scrollY + h.px);
+    }
+    return [...new Set(ys.map(Math.round))].sort((a, b) => a - b);
+  }
   function snapMove(nx, ny, lock = '') {
     const r0 = elDrag.r, el = elDrag.el;
+    if (!elDrag.edges) elDrag.edges = colorEdges(el);
     const left = r0.left - elDrag.x + nx, top = r0.top - elDrag.y + ny;
     const px = snapBox(el, r0, 'x'), py = snapBox(el, r0, 'y');
     const pick = cands => cands.reduce((best, c) => Math.abs(c.d) <= (c.t || SNAP) && (!best || Math.abs(c.d) < Math.abs(best.d)) ? c : best, null);
@@ -2835,6 +2894,12 @@
       { d: py.top - top, at: py.top },
       { d: py.bottom - (top + r0.height), at: py.bottom },
       { d: -ny, at: r0.top - elDrag.y + r0.height / 2 },
+      // 背景の色が変わる線：要素の中央（強め）・上端・下端がその線に来たら止まる
+      ...elDrag.edges.map(Y => Y - scrollY).filter(y => y > -200 && y < innerHeight + 200).flatMap(y => [
+        { d: y - (top + r0.height / 2), at: y, t: SNAP_C },
+        { d: y - top, at: y },
+        { d: y - (top + r0.height), at: y },
+      ]),
     ]);
     if (lock === 'y') sx = null;   // まっすぐ動かしている方向以外は吸着で動かさない
     if (lock === 'x') sy = null;
@@ -2937,17 +3002,19 @@
     const fx = Math.round((e.clientX - tr.left) / Math.max(1, tr.width) * 100), fy = Math.round((e.clientY - tr.top) / Math.max(1, tr.height) * 100);
     const pv = document.createElement('img');
     pv.src = up.url; pv.className = '__dt-dropped';
+    pv.addEventListener('load', () => updateBoxes());
     pv.style.cssText = `position:absolute;left:${e.clientX + scrollX}px;top:${e.clientY + scrollY}px;width:240px;max-width:40vw;height:auto;transform:translate(-50%,-50%);outline:2px solid #1f6feb;outline-offset:1px;z-index:2147483000;cursor:move;opacity:.95`;
     document.body.append(pv);
     if (!chatRefs.some(r => r.el === box)) addChatRef(box, false, true);
     // 指示の文。置いた画像を動かすと、位置（左から○%・上から○%）も書き直す
     const placeText = (x, y) => {
+      const w = Math.round(pv.getBoundingClientRect().width) || 240;
       const inside = x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom;
       const b = box.getBoundingClientRect();
       const px = Math.round((x - b.left) / Math.max(1, b.width) * 100), py = Math.round((y - b.top) / Math.max(1, b.height) * 100);
       return inside || (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
-        ? `の中（左から${px}%・上から${py}%のあたり）に、画像「${up.url}」を置きたい`
-        : `の中に、画像「${up.url}」を置きたい`;
+        ? `の中（左から${px}%・上から${py}%のあたり）に、画像「${up.url}」を幅${w}pxで置きたい`
+        : `の中に、画像「${up.url}」を幅${w}pxで置きたい`;
     };
     let curText = placeText(e.clientX, e.clientY);
     insertAtCaret($('.asktext'), curText);
@@ -2981,6 +3048,7 @@
     if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }   // Shift でまっすぐ
     if (Math.hypot(dx, dy) > 2) pvDrag.moved = true;
     pvDrag.p.style.left = pvDrag.l + dx + 'px'; pvDrag.p.style.top = pvDrag.t + dy + 'px';
+    placePvHandles();
   }, true);
   document.addEventListener('mouseup', e => {
     if (!pvDrag) return;
@@ -2988,6 +3056,7 @@
     suppressClick = true;   // 離したときのクリックで、ほかの要素を選ばない
     if (pvDrag.moved && pvDrag.p._onMoved) pvDrag.p._onMoved();
     pvDrag = null;
+    updateBoxes();
   }, true);
 
   function setSelecting(on) {
