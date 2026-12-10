@@ -35,7 +35,7 @@ function find(list, id) {
 }
 const who = m => (m.from === 'ai' ? 'AI' : `${m.name || ''}さん`);
 function print(r, all) {
-  console.log(`■ ${r.id}  [${STATUS[r.status] || r.status}]  ${r.page || ''}  ${r.group ? 'グループ「' + r.group + '」' : (r.element || '')}`);
+  console.log(`■ ${r.id}  [${STATUS[r.status] || r.status}]${r.kind === 'tool' ? '  【ツール改善：design-tuner 本体への要望。AI.md の「4-2. ツール改善」の手順で】' : ''}  ${r.page || ''}  ${r.group ? 'グループ「' + r.group + '」' : (r.element || '')}`);
   if (r.selector) console.log(`  対象セレクタ: ${r.selector}${r.media && r.media !== 'all' ? `（${r.media} だけ）` : ''}`);
   console.log(`  依頼（${r.author || ''}さん）: ${r.text}`);
   const refLines = refs => (refs || []).forEach(x => console.log(`    ${x.mark} ${x.element} → ${x.selector}${x.now ? `（今：幅 ${x.now.width}・高さ ${x.now.height}・文字 ${x.now.fontSize}、画面幅 ${x.now.viewport}）` : ''}`));
@@ -62,7 +62,7 @@ function snapshot() {
   for (const r of reqs) {
     const last = r.messages[r.messages.length - 1];
     const needs = r.status === 'open' || (last && last.from === 'designer' && r.status !== 'doing');
-    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `依頼 ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).replace(/\s+/g, ' ').slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）`);
+    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `${r.kind === 'tool' ? 'ツール改善' : '依頼'} ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).replace(/\s+/g, ' ').slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）`);
   }
   for (const t of texts) if (t.status === 'open') items.set('t:' + t.id, `文章の書き換え ${t.id}「${String(t.newText || '').slice(0, 40)}」`);
   return items;

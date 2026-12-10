@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { exec, spawn } from 'node:child_process';
 
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -298,6 +299,32 @@ const AI_PROMPT = [
   'design-tuner/data/texts.json の反映待ちの文章もあれば反映して status を done にする。最後の報告は1行でよい。',
 ].join('\n');
 const ai = { running: false, again: false, timer: null, lastEnd: null, lastCode: null, error: '' };
+// ---------- ツール本体のリポジトリ（「ツール改善」の直し先と、パネルの「GitHub に送る」） ----------
+// 場所は config.json の "toolRepo"（既定 ~/design-tuner-src）。AI がここで直してコミットし、人がボタンで push する
+async function toolRepoDir() { const c = await loadConfig(); return path.resolve(String(c.toolRepo || path.join(os.homedir(), 'design-tuner-src')).replace(/^~(?=$|[\\/])/, os.homedir())); }
+function git(cwd, gitArgs, timeout = 60000) {
+  return new Promise(resolve => {
+    let out = '', done = false;
+    const child = spawn('git', gitArgs, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const finish = code => { if (!done) { done = true; clearTimeout(t); resolve({ code, out: out.trim() }); } };
+    const t = setTimeout(() => { child.kill(); out += '\n（時間切れ）'; finish(-1); }, timeout);
+    child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+    child.on('error', e => { out += e.message; finish(-1); });
+    child.on('close', finish);
+  });
+}
+async function toolRepoState() {
+  const dir = await toolRepoDir();
+  if (!fs.existsSync(path.join(dir, '.git'))) return { exists: false, dir };
+  const branch = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).out;
+  const dirty = (await git(dir, ['status', '--porcelain'])).out.split('\n').filter(Boolean).length;
+  const log = await git(dir, ['log', '@{u}..HEAD', '--format=%s']);
+  const commits = log.code === 0 ? log.out.split('\n').filter(Boolean) : [];
+  return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0 };
+}
+// 他のサイトから勝手に押されないよう、push はこのパネル（localhost）からだけ受け付ける
+const fromLocal = req => { const o = req.headers.origin; return !o || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o); };
+
 async function aiMode() { const c = await loadConfig(); return ['claude', 'off'].includes(c.autoAI) ? c.autoAI : 'monitor'; }
 async function watching() {
   const b = await readJson(path.join(DATA_DIR, 'watch.json'), null);
@@ -497,6 +524,22 @@ async function handleApi(req, res, pathname) {
     return send(res, 200, { mode: await aiMode(), watching: await watching(), working: ai.running || reqs.some(r => r.status === 'doing' || isAcked(r)),
       running: ai.running, lastEnd: ai.lastEnd, lastCode: ai.lastCode, error: ai.error,
       mtimes: await fileMtimes(tokensPath, overridesPath), toolVer: await toolVersion() });
+  }
+  if (pathname === '/__tuner/tool-repo' && req.method === 'GET') {
+    return send(res, 200, await toolRepoState());
+  }
+  if (pathname === '/__tuner/tool-push' && req.method === 'POST') {
+    if (!fromLocal(req)) return send(res, 403, { error: 'forbidden' });
+    const st = await toolRepoState();
+    if (!st.exists) return send(res, 400, { error: 'ツール本体のリポジトリがまだありません（AI が最初のツール改善のときに用意します）' });
+    if (st.dirty) return send(res, 409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' });
+    if (st.upstream && !st.ahead) return send(res, 200, { ok: true, pushed: 0, message: '送るものはありません' });
+    const pull = await git(st.dir, ['pull', '--rebase']);
+    if (pull.code !== 0) return send(res, 500, { error: '最新を取り込めませんでした: ' + pull.out.slice(-300) });
+    const push = await git(st.dir, st.upstream ? ['push'] : ['push', '-u', 'origin', st.branch]);
+    if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
+    console.log(`[ツール改善] GitHub に送りました（${st.ahead || '?'}件）`);
+    return send(res, 200, { ok: true, pushed: st.ahead, commits: st.commits });
   }
   if (pathname === '/__tuner/requests' && req.method === 'GET') {
     return send(res, 200, await readRequests());

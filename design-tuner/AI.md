@@ -206,6 +206,21 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 6. `design-tuner/data/texts.json` の `"status": "open"` も処理する。デザイナーさんがパネルで文章を書き換えたが、HTML の中で元の文章を自動で見つけられなかったもの。`page` の HTML の `selector` の要素の中身を、`oldHTML`（元）から `newHTML`（新）に書き換え、`status` を `done` にする。日本語版・英語版など同じ内容の別の箇所があれば、人に確認する。
 7. 人には、処理した件数を短く報告する。ブラウザを再読み込みすると反映されることを伝える。
 
+### 4-2. ツール改善（`kind: "tool"`）
+
+パネルの「ツール改善」タブから届く、**design-tuner（パネル・server.mjs など）自体**への要望・不具合。`list` に【ツール改善】と出る。サイトの HTML / CSS は直さない。**今動いている AI（あなた）がそのまま直す。**
+
+1. 本体のリポジトリ（https://github.com/chiba-prh/design-tuner ）の clone で直す。場所は `design-tuner/data/config.json` の `"toolRepo"`、無ければ `~/design-tuner-src`。
+   - まだ無ければ `git clone https://github.com/chiba-prh/design-tuner.git ~/design-tuner-src` で用意する。あれば `git pull --rebase` で最新にする。
+   - 作業フォルダの `design-tuner/` だけを直さない（更新で消えるため）。
+2. `start <id>` → clone の `design-tuner/` を直す → clone の `demo/` などで動かして確かめる。
+3. **コミットまでする（push はしない）。** メッセージは日本語で何を変えたか1行。push は人がパネルの「GitHub に送る（push）」ボタンで行う（人に頼まれたときだけ AI が push してよい）。コミットしていない変更が残っているあいだ、ボタンは押せない。
+4. 直したファイル（`tuner.js`・`server.mjs`・`req.mjs`・`fonts.json`・`AI.md` など）を作業フォルダの `design-tuner/` に上書きコピーする（`data/` は触らない）。
+   - `tuner.js`・`fonts.json` は、開いているパネルが自動で入れ替わる。
+   - `server.mjs` を変えたら、パネルのサーバーを起動し直す（「2. 起動」と同じ。止めるのは自分で起動したサーバーだけ。人が起動したものなら人に頼む）。
+5. `reply <id> "…" --done`。返事は1〜2文で、何が変わったかだけ。
+6. clone できない（git が無い・ネットにつながらない）ときは直さずに人に伝え、`reply <id> "ツールの作者に伝えました。直るまで少しお待ちください。" --doing` にしておく。
+
 ---
 
 ## 5. 統合

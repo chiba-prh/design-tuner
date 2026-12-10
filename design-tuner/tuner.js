@@ -266,6 +266,7 @@
         <button data-tab="element">要素</button>
         <button data-tab="group">グループ</button>
         <button data-tab="requests">AIへの依頼</button>
+        <button data-tab="tool" title="design-tuner（このパネル）自体への要望・不具合を送る">ツール改善</button>
       </nav>
       <div class="toolbar"></div>
       <main></main>
@@ -452,6 +453,7 @@
     .pick.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .opts{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
     textarea{width:100%;min-height:64px;resize:vertical}
+    .repobox{border:1px solid #d0d7de;border-radius:8px;padding:8px;margin-bottom:10px;background:#f6f8fa}
     .req{border:1px solid #eaeef2;border-radius:8px;padding:8px;margin-bottom:6px;line-height:1.5}
     .req .meta{color:#8c959f;font-size:10px}
 
@@ -720,7 +722,9 @@
     if (tab === 'tokens') renderTokens();
     else if (tab === 'element') renderElement();
     else if (tab === 'group') renderGroups();
+    else if (tab === 'tool') renderToolRequests();
     else renderRequests();
+    $('.ask').style.display = tab === 'tool' ? 'none' : '';   // ツール改善タブは専用の欄で送る
     updateFooter(); updateWidth(); updateAskTo();
     renderLayers();
   }
@@ -1604,9 +1608,11 @@
   const isUnread = r => aiCount(r) > (seen[r.id] || 0);
   function markSeen(r) { if (isUnread(r)) { seen[r.id] = aiCount(r); localStorage.setItem(LS + 'seen', JSON.stringify(seen)); updateReqBadge(); } }
   function updateReqBadge() {
-    const b = shadow.querySelector('nav button[data-tab="requests"]');
-    const n = requests.filter(isUnread).length;
-    b.innerHTML = 'AIへの依頼' + (n ? '<span class="tabdot" title="AI から新しい返事があります"></span>' : '');
+    const dot = '<span class="tabdot" title="AI から新しい返事があります"></span>';
+    const n = requests.filter(r => r.kind !== 'tool' && isUnread(r)).length;
+    const nt = requests.filter(r => r.kind === 'tool' && isUnread(r)).length;
+    shadow.querySelector('nav button[data-tab="requests"]').innerHTML = 'AIへの依頼' + (n ? dot : '');
+    shadow.querySelector('nav button[data-tab="tool"]').innerHTML = 'ツール改善' + (nt ? dot : '');
   }
   const fmt = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -1843,8 +1849,58 @@
     main.append(ta, h('div', { style: 'margin-top:6px;display:flex' }, h('button', { class: 'btn primary', onclick: send }, '送る')));
     requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
   }
+  // ツール改善：design-tuner 自体への要望・不具合。サイトの依頼とは分けて、AI が本体のリポジトリで直す
+  function renderToolRequests() {
+    const r = openReq && requests.find(x => x.id === openReq && x.kind === 'tool');
+    if (r) return renderThread(r);
+    openReq = null;
+    main.append(h('p', { class: 'hint' }, 'このパネル（design-tuner）自体への「こうしてほしい」「ここがおかしい」を送る欄です。サイトの修正は「AIへの依頼」へ。'));
+    const ta = h('textarea', { class: 'tooltext', rows: 5, placeholder: '例：余白の欄をもっと大きくしてほしい／画像を置くと位置がずれる（Enterで送る／Shift+Enterで改行）' });
+    ta.value = drafts.__tool || '';
+    ta.addEventListener('input', () => { drafts.__tool = ta.value; });
+    const send = async () => {
+      const text = ta.value.trim();
+      if (!text) return;
+      const item = await postRequest({ selector: '', group: '', element: 'design-tuner 本体', kind: 'tool' }, text + `\n（画面幅 ${window.innerWidth}px・${navigator.userAgent.includes('Mac') ? 'Mac' : navigator.userAgent.includes('Windows') ? 'Windows' : 'その他'}）`, 'all');
+      if (!item) return;
+      drafts.__tool = '';
+      renderAll();
+    };
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
+    main.append(ta, h('div', { style: 'margin:6px 0 10px;display:flex' }, h('button', { class: 'btn primary', onclick: send }, 'ツールの改善を送る')));
+    const repoBox = h('div', { class: 'repobox' }, h('span', { class: 'meta' }, '直したものの状態を確認中…'));
+    main.append(repoBox);
+    fillRepoBox(repoBox);
+    reqList(requests.filter(q => q.kind === 'tool'));
+  }
+  // AI が本体のリポジトリで直してコミットしたものを、ボタンで GitHub に送る
+  let pushing = false;
+  async function fillRepoBox(box) {
+    let st;
+    try { st = await (await fetch(API + '/__tuner/tool-repo')).json(); } catch { box.innerHTML = ''; return; }
+    if (!box.isConnected) return;
+    box.innerHTML = '';
+    if (!st.exists) { box.append(h('span', { class: 'meta' }, 'まだ直したものはありません（最初のツール改善のときに AI が用意します）。')); return; }
+    const can = !pushing && !st.dirty && (st.ahead > 0 || !st.upstream);
+    const msg = pushing ? 'GitHub に送っています…' : st.dirty ? 'AI が直している途中です。' : st.ahead ? `GitHub にまだ送っていない修正が ${st.ahead}件あります。` : st.upstream ? 'GitHub に送っていない修正はありません。' : 'まだ GitHub に送っていません。';
+    box.append(h('div', { class: 'meta' }, msg));
+    for (const c of st.commits || []) box.append(h('div', { class: 'meta' }, '・' + c));
+    const btn = h('button', { class: 'btn' + (can ? ' primary' : '') }, 'GitHub に送る（push）');
+    btn.disabled = !can;
+    btn.onclick = async () => {
+      pushing = true; fillRepoBox(box);
+      try {
+        const res = await fetch(API + '/__tuner/tool-push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error);
+        setStatus(j.pushed ? `GitHub に送りました（${j.pushed}件）。` : (j.message || 'GitHub に送りました。'), 'ok');
+      } catch (e) { setStatus(e.message, 'err'); }
+      pushing = false; if (box.isConnected) fillRepoBox(box);
+    };
+    box.append(h('div', { style: 'margin-top:6px;display:flex' }, btn));
+  }
   function renderRequests() {
-    const r = openReq && requests.find(x => x.id === openReq);
+    const r = openReq && requests.find(x => x.id === openReq && x.kind !== 'tool');
     if (r) return renderThread(r);
     openReq = null;
     main.append(h('p', { class: 'hint' }, 'AI に頼んだことの一覧です。押すと、やりとりの続きを書けます。新しい指示は、いちばん下の欄からいつでも送れます。'));
@@ -1857,9 +1913,12 @@
         h('div', { class: 'meta' }, `${t.author || ''}さん ・ ${fmt(t.at)} ・ ${t.page}`)));
       main.append(h('h4', {}, 'AIへの依頼'));
     }
-    if (!requests.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
+    reqList(requests.filter(q => q.kind !== 'tool'));
+  }
+  function reqList(items) {
+    if (!items.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
     const order = { question: 0, doing: 1, ack: 1, wait: 2, open: 2, done: 3 };
-    const list = [...requests].sort((x, y) => (order[viewStatus(x)] ?? 2) - (order[viewStatus(y)] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
+    const list = [...items].sort((x, y) => (order[viewStatus(x)] ?? 2) - (order[viewStatus(y)] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
     for (const q of list) {
       const last = (q.messages || []).slice(-1)[0];
       const vs = viewStatus(q);
@@ -1973,7 +2032,7 @@
       // スレッドの返信欄で書いている途中だけは作り直さない（下の指示欄は main の外なので関係ない）
       const a = shadow.activeElement;
       const typingInThread = a && a.tagName === 'TEXTAREA' && main.contains(a) && a.value.trim();
-      if (tab === 'requests' && !typingInThread) renderAll();
+      if ((tab === 'requests' || tab === 'tool') && !typingInThread) renderAll();
     } catch {}
   }
   setInterval(pollRequests, 5000);
