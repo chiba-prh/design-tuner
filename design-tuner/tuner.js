@@ -855,10 +855,10 @@
     return h('div', { class: 'tool' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（V キーで切り替え）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'V')),
-      h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
-        h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択'),
-      h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc でも外せます）', onclick: () => clearSelection() }, '選択解除'),
-      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
+      h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Q キーで切り替え・Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
+        h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択', h('kbd', {}, 'Q')),
+      h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc・⌘⇧A / Ctrl+Shift+A でも外せます）', onclick: () => clearSelection() }, '選択解除'),
+      h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
     '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" stroke-dasharray="2.5 2"/><rect x="5" y="5" width="6" height="6" fill="currentColor" stroke="none" opacity=".35"/></svg>';
@@ -906,6 +906,19 @@
     childTrail = []; media = mediaForWidth(); tab = 'element';
     setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
     renderAll(); updateBoxes();
+  }
+  // 範囲で選んだ要素をグループにまとめる（ボタンと ⌘G / Ctrl+G で共通）
+  function groupMulti() {
+    if (!isMulti()) return false;
+    const g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
+    groups.push(g);
+    const before = multiSelector();
+    g.members.push(...multiSel.map(uniqueSelector));
+    moveRules(before, groupSelector(g), g.name);
+    multiSel = []; scope = 'g:' + g.id;
+    applyLive(); saveGroups(); renderAll(); updateBoxes();
+    setStatus(`「${g.name}」としてグループにしました（名前はグループタブで変えられます）。`, 'ok');
+    return true;
   }
   // 選択を外す。選んだときに指示欄へ入った【…】の印と紫の枠もまとめて外す（自分で書いた文字は残す）
   function clearSelection() {
@@ -1243,16 +1256,7 @@
         h('button', { class: 'on' }, `範囲で選んだ ${multiSel.length}個`),
         h('button', { onclick: () => { scope = 'one'; multiSel = []; renderAll(); updateBoxes(); } }, '1つ目だけにする')));
       opts.append(h('button', { class: 'btn', title: '選んだ要素の文字をコピーします（⌘C / Ctrl+C でも）', onclick: () => copySelectedText() }, 'テキストをコピー'));
-      opts.append(h('button', { class: 'btn', onclick: () => {
-        const g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
-        groups.push(g);
-        const before = multiSelector();
-        g.members.push(...multiSel.map(uniqueSelector));
-        moveRules(before, groupSelector(g), g.name);
-        multiSel = []; scope = 'g:' + g.id;
-        applyLive(); saveGroups(); renderAll(); updateBoxes();
-        setStatus(`「${g.name}」としてグループにしました（名前はグループタブで変えられます）。`, 'ok');
-      } }, 'この範囲をグループにする'));
+      opts.append(h('button', { class: 'btn', title: '範囲で選んだ要素をグループにまとめます（⌘G / Ctrl+G でも）', onclick: () => groupMulti() }, 'この範囲をグループにする'));
       opts.append(segMedia);
       main.append(opts);
       renderControls(sel, selected, { label: `範囲で選んだ ${multiSel.length}個` });
@@ -2609,6 +2613,17 @@
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
     const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
+    // Illustrator に合わせたキー：Q＝範囲選択（なげなわ）、⌘⇧A＝選択を解除、⌘G＝グループ
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (!collapsed && !typing && !editable && !e.isComposing) {
+      if (plain && e.code === 'KeyQ') { e.preventDefault(); e.stopPropagation(); setRangeMode(!rangeMode); return; }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyA') {
+        e.preventDefault(); e.stopPropagation();
+        if (selected || multiSel.length) clearSelection(); else if (rangeMode) setRangeMode(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyG' && isMulti()) { e.preventDefault(); e.stopPropagation(); groupMulti(); return; }
+    }
     if ((vKey || altC || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c')) && !collapsed) { e.preventDefault(); e.stopPropagation(); toggleSelecting(); }
     // 重なり順：Ctrl+] で前へ・Ctrl+[ で後ろへ（Shift も押すといちばん前／後ろ）
     if ((e.ctrlKey || e.metaKey) && !typing && tab === 'element' && ctlSel && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
