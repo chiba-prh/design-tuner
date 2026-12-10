@@ -1529,6 +1529,11 @@
       val = base !== 1 ? '1 1' : '';
     }
     setProp('scale', val, sel);
+    // 消しても、ページ自身の CSS に反転（scale）が入っていれば反転が残る。そのときは 1 1 と明示して戻す
+    if (!val && ctlEl) {
+      const [cx, cy] = parseScale(getComputedStyle(ctlEl).scale);
+      if (cx !== 1 || cy !== 1) setProp('scale', '1 1', sel);
+    }
     renderAll(); updateBoxes();
     const [fx, fy] = parseScale(getVal('scale', sel).v);
     setStatus(`${axis === 'x' ? '左右' : '上下'}を反転しました${(axis === 'x' ? fx : fy) < 0 ? '' : '（元に戻しました）'}。もう一度押すと戻ります。`, 'ok');
