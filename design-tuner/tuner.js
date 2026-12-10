@@ -84,7 +84,10 @@
       hv = requestAnimationFrame(() => { hv = 0; parent.postMessage({ type: 'dt-hover', x, y }, location.origin); });
     }, true);
     addEventListener('keydown', e => {   // 画面の中にフォーカスがあっても、Esc と ⌘/Ctrl のキーは親のパネルへ渡す
-      if (e.key === 'Escape' || e.metaKey || e.ctrlKey) parent.postMessage({ type: 'dt-key', key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey }, location.origin);
+      const t = e.target, inField = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+      const del = (e.key === 'Delete' || e.key === 'Backspace') && selecting && !inField;   // 選択モード中の Delete／Backspace も（選んだ要素を消す）
+      if (del) e.preventDefault();
+      if (e.key === 'Escape' || e.metaKey || e.ctrlKey || del) parent.postMessage({ type: 'dt-key', key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey }, location.origin);
     }, true);
     const ready = () => parent.postMessage({ type: 'dt-preview-ready' }, location.origin);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
@@ -1128,8 +1131,9 @@
   }
   // Delete / Backspace：選んでいる要素を消す（HTML は変えず、display:none をルールに入れる。⌘Z で戻せる）
   function deleteSelected() {
-    if (!selected || !document.contains(selected)) return false;
-    const sel = currentSelector();
+    const multi = isMulti() && multiSel.some(e => document.contains(e));   // 範囲選択（複数）も消せる
+    if (!multi && (!selected || !document.contains(selected))) return false;
+    const sel = multi && !scopeGroup() ? multiSelector() : currentSelector();
     if (!sel) return false;
     let els = [];
     try { els = [...document.querySelectorAll(sel)].filter(e => e !== hostEl && !hostEl.contains(e)); } catch {}
@@ -3236,7 +3240,7 @@
       if (t) { e.preventDefault(); e.stopPropagation(); startEdit(t); return; }
     }
     // Delete / Backspace：選んでいる要素を消す（入力欄・文章の編集中・修飾キー付きは普通の動作のまま）
-    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && selected) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && (selected || isMulti())) {
       if (deleteSelected()) { e.preventDefault(); e.stopPropagation(); return; }
     }
     // Illustrator に合わせたキー：Q＝範囲選択（なげなわ）、⌘⇧A＝選択を解除、⌘G＝グループ
