@@ -299,7 +299,7 @@
     <div class="box hover"></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <div class="bands"></div>
-    <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><span class="rhsize"></span></div>
+    <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
     <div class="box drop"><span class="tag"></span></div>
     <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
@@ -588,6 +588,10 @@
     .rh b[data-h=t],.rh b[data-h=b]{left:6px;right:6px;height:8px;cursor:ns-resize}.rh b[data-h=t]{top:-4px}.rh b[data-h=b]{bottom:-4px}
     .rh b[data-h=l],.rh b[data-h=r]{top:6px;bottom:6px;width:8px;cursor:ew-resize}.rh b[data-h=l]{left:-4px}.rh b[data-h=r]{right:-4px}
     .rh b:hover{background:rgba(31,111,235,.25)}
+    .rh s.rot{position:absolute;left:50%;top:-34px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;border:2px solid #1f6feb;box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:auto;text-decoration:none;z-index:1;
+      cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M10 3a7 7 0 1 0 7 7' fill='none' stroke='white' stroke-width='4'/%3E%3Cpath d='M10 3a7 7 0 1 0 7 7' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") 10 10,grab}
+    .rh s.rot::before{content:'';position:absolute;left:4px;top:12px;height:20px;border-left:1.5px solid #1f6feb}
+    .rh.norot s.rot{display:none}
     .rh.crop{outline:2px solid #f0379a;outline-offset:0}.rh.crop i{border-color:#f0379a}
     .rhsize{position:absolute;right:0;bottom:-26px;background:#1f6feb;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:0 6px;border-radius:4px;white-space:nowrap;display:none}
     .rh.on .rhsize{display:block}
@@ -1490,6 +1494,7 @@
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
     main.append(flipControl(sel));
+    main.append(rotateControl(sel));
     main.append(moveControl(sel));
     main.append(zControl(sel));
 
@@ -1543,6 +1548,41 @@
     return h('div', { class: 'flip' },
       h('button', { class: 'btn' + (x < 0 ? ' on' : ''), title: '選んだ要素を左右に反転（Shift+H）。もう一度押すと戻ります', onclick: () => flipBy('x', sel) }, '左右反転'),
       h('button', { class: 'btn' + (y < 0 ? ' on' : ''), title: '選んだ要素を上下に反転（Shift+V）。もう一度押すと戻ります', onclick: () => flipBy('y', sel) }, '上下反転'));
+  }
+
+  // ---------- 回転（独立した CSS の rotate。translate・scale とぶつからない。0° に戻ったら指定を消す） ----------
+  const parseAngle = v => { const n = parseFloat(v); return !v || v === 'none' || isNaN(n) ? 0 : n; };
+  const normAngle = a => { a = ((a % 360) + 360) % 360; return a > 180 ? a - 360 : a; };
+  const canRotate = el => el && (isImgEl(el) || getComputedStyle(el).display !== 'inline');
+  function setRotate(deg, sel) {
+    deg = Math.round(deg * 10) / 10;
+    if (deg === 0) {
+      setProp('rotate', '', sel);
+      if (ctlEl && getComputedStyle(ctlEl).rotate !== 'none') setProp('rotate', '0deg', sel);   // ページ自身の CSS に回転があるときは、消さずに 0deg と書く
+    } else setProp('rotate', deg + 'deg', sel);
+  }
+  function rotateControl(sel) {
+    const cur = parseAngle(getVal('rotate', sel).v);
+    const inp = h('input', { type: 'text', value: cur + '°', title: '回転の角度（右回りがプラス。↑↓キーで1°、Shift で15°）' });
+    const val = v => { const t = String(v).replace('°', '').trim(); return t === '' ? 0 : (isNaN(+t) ? null : +t); };
+    const commit = (live = false) => {
+      const a = val(inp.value); if (a === null) return;
+      if (!canRotate(ctlEl)) { setStatus('この要素は回転できません（文字の一部など行の中の要素は、親の段落を選んでください）', 'err'); return; }
+      setRotate(a, sel);
+      if (!live) { inp.value = parseAngle(getVal('rotate', sel).v) + '°'; renderAll(); updateBoxes(); }
+    };
+    inp.addEventListener('input', () => commit(true));
+    inp.addEventListener('change', () => commit(false));
+    inp.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      inp.value = ((val(inp.value) || 0) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 15 : 1)) + '°';
+      commit();
+    });
+    return h('div', { class: 'ctl' + (cur ? ' changed' : '') },
+      h('div', { class: 'lab' }, '回転', h('small', {}, 'rotate')),
+      h('div', { class: 'in move' }, inp),
+      h('button', { class: 'reset', title: '回転を消す', onclick: () => { setRotate(0, sel); renderAll(); updateBoxes(); } }, '↺'));
   }
 
   // 余白の上下左右を Alt＋クリックで同時選択（同じ値を一度に入れる）。描き直しても残るよう、要素とプロパティごとに覚える
@@ -2481,7 +2521,36 @@
     if (!ok) { rh.style.display = 'none'; return; }
     const r = el.getBoundingClientRect();
     rh.classList.toggle('img', isImgEl(el));
+    rh.classList.toggle('norot', !!cropping);   // トリミング中は回転の持ち手を出さない
     Object.assign(rh.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  }
+  {
+    const rot = rh.querySelector('.rot');
+    let st = null;
+    const angleAt = (e, c) => Math.atan2(e.clientX - c.x, -(e.clientY - c.y)) * 180 / Math.PI;   // 中心から真上が 0°、右回りがプラス
+    rot.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || !selected || !ctlSel) return;
+      if (!canRotate(selected)) { setStatus('この要素は回転できません', 'err'); return; }
+      const r = selected.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      st = { c, a0: angleAt(e, c), v0: parseAngle(getVal('rotate', ctlSel).v), sel: ctlSel };
+      rot.setPointerCapture(e.pointerId); rh.classList.add('on');
+      e.preventDefault(); e.stopPropagation();
+    });
+    rot.addEventListener('pointermove', e => {
+      if (!st) return;
+      let v = st.v0 + (angleAt(e, st.c) - st.a0);   // 持ち手をつかんだ位置からの回し量（すでに回っていても飛ばない）
+      v = normAngle(e.shiftKey ? Math.round(v / 15) * 15 : Math.round(v));
+      setRotate(v, st.sel);
+      rh.querySelector('.rhsize').textContent = `${v}°`;
+      updateBoxes();
+    });
+    const end = () => {
+      if (!st) return;
+      st = null; rh.classList.remove('on'); renderAll(); updateBoxes();
+      setStatus('回転しました。保存すると CSS に書き込みます。', 'ok');
+    };
+    rot.addEventListener('pointerup', end); rot.addEventListener('pointercancel', end);
+    rot.addEventListener('dblclick', () => { if (!ctlSel) return; setRotate(0, ctlSel); renderAll(); updateBoxes(); setStatus('回転を0°に戻しました。', 'ok'); });
   }
   for (const hd of rh.querySelectorAll('i, b')) {
     const kind = hd.dataset.h;   // t r b l / tl tr br bl。動かした辺の反対側は止めたまま
