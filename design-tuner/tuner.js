@@ -2567,6 +2567,27 @@
     const hit = [...document.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && getComputedStyle(i).visibility !== 'hidden'; });
     return hit.length ? hit[hit.length - 1] : el;
   }
+  // ⌘（Windows は Ctrl）＋クリック：その位置で重なっている要素を、いま選んでいるものの奥へ1つずつ選ぶ（いちばん奥まで行ったら手前に戻る）
+  // 候補は、画像・背景・枠・自分の文字を持つ要素だけ（中身のない入れ物は飛ばす）。pointer-events:none の画像も含める
+  function stackAt(e) {
+    const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && !hostEl.contains(x) && x !== document.documentElement && x !== document.body);
+    for (const i of document.images) {   // pointer-events:none の画像は一覧に出ないので、DOM の順（後ろに書かれたほうが手前）で差し込む
+      if (stack.includes(i) || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') continue;
+      const r = i.getBoundingClientRect();
+      if (!(r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) continue;
+      const at = stack.findIndex(x => x.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
+      stack.splice(at < 0 ? stack.length : at, 0, i);
+    }
+    const own = x => [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    return stack.map(x => x.tagName === 'PICTURE' ? (x.querySelector('img') || x) : x)
+      .filter((x, i, a) => a.indexOf(x) === i && (MEDIA_TAGS.test(x.tagName) || hasBg(x) || own(x) || isBox(x)));
+  }
+  function pickBehind(e) {
+    const list = stackAt(e);
+    if (!list.length) return null;
+    const base = list.indexOf(selected) >= 0 ? list.indexOf(selected) : list.indexOf(pickAt(e));
+    return list[(base + 1) % list.length];
+  }
   function startCrop(el) {
     if (!ctlSel) return;
     const isImg = el.tagName === 'IMG';
@@ -2886,7 +2907,7 @@
       if (rangeMode) document.documentElement.style.cursor = 'crosshair';
     }
     if (!(selecting || groupAdding || pickingForChat) || inPanel(e)) { if (inPanel(e) || !canDrag(e)) hoverBox.style.display = 'none'; return; }
-    const el = pickAt(e);
+    const el = (selecting && (e.metaKey || e.ctrlKey)) ? (pickBehind(e) || pickAt(e)) : pickAt(e);   // ⌘ を押している間は、次に選ばれる奥の要素に枠を出す
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
   // 文章の編集中に、編集している枠の外（パネル以外）を押したら、選択モードの ON/OFF に関係なく確定するだけ（同じクリックで要素は選ばない）
@@ -2922,7 +2943,8 @@
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
-    const el = pickAt(e);
+    const behind = e.metaKey || e.ctrlKey;
+    const el = behind ? pickBehind(e) : pickAt(e);
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     beforeClick = selected;
     beforeMulti = isMulti() ? multiSel.slice() : [];
@@ -2935,6 +2957,7 @@
     const wasComposing = composing();
     renderAll(); updateBoxes();
     addChatRef(el, false, wasComposing);
+    if (behind) setStatus(`後ろの要素を選びました（⌘＋クリックでさらに奥へ）：${describe(el)}`, 'ok');
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
