@@ -290,6 +290,7 @@
     <div class="guide gv"></div><div class="guide gh"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
+    <div class="editlabel"></div>
     <div class="pv" hidden>
       <div class="pvh">
         <div class="pvrow"><b>スマホ表示</b><span class="pvmode"></span><span class="pvscale"></span><button class="icon pvx" title="しまう">×</button></div>
@@ -348,6 +349,7 @@
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
     header .icon.pvbtn{font-size:11px;border:1px solid #d0d7de;padding:1px 6px;white-space:nowrap}header .icon.pvbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .editlabel{position:fixed;display:none;pointer-events:none;background:#2f9e44;color:#fff;font-size:11px;padding:3px 8px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:3}
     .pv{position:fixed;display:flex;flex-direction:column;background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);pointer-events:auto;overflow:hidden;font-size:12px;z-index:2}
     .pv[hidden]{display:none}
     .pvh{background:#f6f8fa;border-bottom:1px solid #eaeef2;padding:6px 8px;cursor:move;user-select:none;display:flex;flex-direction:column;gap:5px}
@@ -1652,21 +1654,67 @@
     st.textContent = '.__dt-editing{outline:2px dashed #2f9e44!important;outline-offset:3px!important;cursor:text!important;background:rgba(47,158,68,.06)!important}';
     document.head.append(st);
   }
+  // span など行の中に並ぶ要素（inline / inline-block / inline-flex）をダブルクリックしたら、文字だけでできた親のブロック（p・li・見出しなど）をまるごと編集する
+  // （inline-block の中の改行は見た目に出ないため。親が大きい・中にブロックがあるときは今までどおりその要素を編集）
+  const INLINE_LEVEL = /^(inline|inline-block|inline-flex|inline-grid)$/;
+  function editTargetFor(el) {
+    if (!el || !INLINE_LEVEL.test(getComputedStyle(el).display)) return el;
+    let a = el.parentElement;
+    while (a && a !== document.body && INLINE_LEVEL.test(getComputedStyle(a).display)) a = a.parentElement;
+    if (!a || a === document.body || a === document.documentElement || /^(MAIN|SECTION|ARTICLE|HEADER|FOOTER|NAV|ASIDE|FORM|TABLE)$/i.test(a.tagName)) return el;
+    if (a.querySelector(BLOCKY) || a.querySelector('input, textarea, select, button, svg, video, canvas, iframe')) return el;   // 文字だけの親に限る
+    const r = a.getBoundingClientRect();
+    if (!(a.textContent || '').trim() || r.width * r.height > window.innerWidth * window.innerHeight * 0.5) return el;
+    return a;
+  }
+  const EDIT_HINT = 'Shift+Enter で改行／Enter で確定／Esc で取り消し';
+  function placeEditLabel() {
+    const lb = $('.editlabel');
+    if (!editing || !editing.el.isConnected) { lb.style.display = 'none'; return; }
+    const r = editing.el.getBoundingClientRect();
+    lb.style.display = 'block';
+    const w = lb.offsetWidth;
+    lb.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.right - w)) + 'px';
+    lb.style.top = (r.top - 28 < 4 ? Math.min(r.bottom + 6, innerHeight - 28) : r.top - 28) + 'px';
+  }
+  // 改行（<br>）を、見た目に出る場所へ入れる：inline-block の要素の端なら、その要素の外（前／後ろ）に。途中ならその場に
+  function insertBreak() {
+    const root = editing.el, sel = window.getSelection();
+    if (!sel.rangeCount || !root.contains(sel.anchorNode)) return;
+    const range = sel.getRangeAt(0);
+    if (!range.collapsed) range.deleteContents();
+    let n = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement, child = null;
+    for (; n && n !== root; n = n.parentElement) if (/^(inline-block|inline-flex|inline-grid)$/.test(getComputedStyle(n).display)) child = n;   // いちばん外側の inline-block
+    const br = document.createElement('br');
+    if (child) {
+      const tail = document.createRange(); tail.selectNodeContents(child); tail.setStart(range.startContainer, range.startOffset);
+      const head = document.createRange(); head.selectNodeContents(child); head.setEnd(range.startContainer, range.startOffset);
+      if (!tail.toString() && !tail.cloneContents().querySelector('img,br')) child.after(br);
+      else if (!head.toString() && !head.cloneContents().querySelector('img,br')) child.before(br);
+      else range.insertNode(br);
+    } else range.insertNode(br);
+    const c = document.createRange(); c.setStartAfter(br); c.collapse(true);
+    sel.removeAllRanges(); sel.addRange(c);
+  }
   function startEdit(el) {
     if (!el || isNoText(el) || !(el.textContent || '').trim()) { setStatus('この要素には文章がありません。', 'err'); return; }
     if (!requireAuthor()) return;
     ensureEditStyle();
+    el = editTargetFor(el);
     editing = { el, oldHTML: el.innerHTML, oldText: el.innerText, sel: uniqueSelector(el) };
     el.setAttribute('contenteditable', 'true');
     el.classList.add('__dt-editing');
     el.focus();
     el.addEventListener('keydown', onEditKey, true);
     el.addEventListener('blur', commitEdit, { once: true });
-    setStatus('文章を編集中：Enterで確定／Shift+Enterで改行／Escで取り消し');
+    $('.editlabel').textContent = EDIT_HINT;
+    placeEditLabel();
+    setStatus('文章を編集中：' + EDIT_HINT);
   }
   function onEditKey(e) {
     if (!editing) return;
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); editing.el.blur(); }
+    if (e.key === 'Enter' && e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); insertBreak(); }
+    else if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); editing.el.blur(); }   // Enter・⌘Enter・Ctrl+Enter で確定
     else if (e.key === 'Escape') { e.preventDefault(); editing.cancel = true; editing.el.blur(); }
     e.stopPropagation();
   }
@@ -1678,6 +1726,7 @@
     el.removeEventListener('keydown', onEditKey, true);
     el.removeAttribute('contenteditable');
     el.classList.remove('__dt-editing');
+    placeEditLabel();
     if (ed.cancel) { el.innerHTML = ed.oldHTML; setStatus('文章の書き換えを取り消しました。'); updateBoxes(); return; }
     if (el.innerHTML === ed.oldHTML) { setStatus(''); return; }
     try {
@@ -2213,6 +2262,7 @@
   }
   function updateBoxes() {
     pvFocus();
+    if (editing) placeEditLabel();
     drawGroupBoxes();
     drawRefBoxes();
     drawMultiBoxes();
