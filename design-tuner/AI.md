@@ -125,6 +125,7 @@
 - 「design-tuner の依頼を処理して」と言われたら `design-tuner/AI.md` の「4. 依頼の処理」に従う。
 - デザイナーさんへの返事（`node design-tuner/req.mjs reply`）は1〜2文で短く、専門用語を使わない。作業を始めたら「修正中」、終わったら「完了」にする。
 - パネルの「移動」で動かした位置（`tuner.css` の `translate` と `dt-move`）は仮の指定。依頼が来たら、どの画面幅でも崩れない形で本体CSSに直す。
+- 【ツール改善】の依頼は design-tuner 自体への要望。AI.md「4-2. ツール改善」に従い、本体のリポジトリ（~/design-tuner-src）で直してコミットする（push は人がパネルのボタンで行う）。
 <!-- design-tuner:end -->
 ```
 
@@ -246,4 +247,10 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 
 ## 6. 更新
 
-design-tuner 本体を新しい版にするときは、`design-tuner/` フォルダの中身を最新版で置き換える。ただし **`design-tuner/data/` は残す**（設定と記録が入っている）。
+「最新にして」「GitHub から更新して」と言われたら、design-tuner を新しい版にする。
+
+1. 本体のリポジトリを最新にする：`~/design-tuner-src`（`design-tuner/data/config.json` の `"toolRepo"` があればそこ）が無ければ `git clone https://github.com/chiba-prh/design-tuner.git ~/design-tuner-src`、あれば `git pull --rebase`。この clone は「4-2. ツール改善」でもそのまま使う。
+2. clone の `design-tuner/` の中身で、作業フォルダの `design-tuner/` を置き換える。ただし **`design-tuner/data/` は残す**（設定と記録が入っている）。
+3. 作業フォルダの CLAUDE.md / AGENTS.md の `<!-- design-tuner:start -->` 〜 `<!-- design-tuner:end -->` のブロックを、新しい AI.md「1. 導入」のブロックで置き換える。
+4. パネルのサーバー（server.mjs）が動いていれば起動し直す（自分で起動したものでなければ人に頼む）。見張り（`req.mjs watch`）も張り直す。
+5. 「ツール改善」の「GitHub に送る」ボタンを使うには、この PC の git が GitHub にログインしていて、リポジトリに書き込める（共同編集者になっている）必要がある。`git push` が通らなければ人に伝える（例：`gh auth login`）。
