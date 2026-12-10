@@ -464,6 +464,7 @@
     .ctl input[type=range]:focus{outline:2px solid #1f6feb55;border-radius:4px}
     .ctl .in.move{gap:4px}.ctl .in.move span{color:#57606a;font-size:11px}.ctl .in.move input{width:56px;flex:1}
     h4.quick{color:#1f6feb}
+    .flip{display:flex;gap:6px;margin:8px 0}.flip .btn{flex:1}.flip .btn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .capmax{font-size:10px;color:#8c959f;text-align:right;line-height:1;margin-top:-1px}
     .ctl .stack{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
     .ctl select.tok{max-width:84px;flex:none;color:#57606a}
@@ -1488,6 +1489,7 @@
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
+    main.append(flipControl(sel));
     main.append(moveControl(sel));
     main.append(zControl(sel));
 
@@ -1508,6 +1510,34 @@
       } }, `${ctx.group ? 'このグループ' : 'この要素'}の調整をすべて消す（${media === 'all' ? '共通' : media.toUpperCase()}）`)));
     }
 
+  }
+
+  // ---------- 左右反転・上下反転（独立した CSS の scale。動かす translate とぶつからない。1 1 に戻ったら指定を消す） ----------
+  const parseScale = v => {
+    if (!v || v === 'none') return [1, 1];
+    const n = String(v).trim().split(/\s+/).map(parseFloat);
+    return [isNaN(n[0]) ? 1 : n[0], isNaN(n[1]) ? (isNaN(n[0]) ? 1 : n[0]) : n[1]];
+  };
+  function flipBy(axis, sel) {
+    if (!sel || !ctlEl) return;
+    const [x, y] = parseScale(getVal('scale', sel).v);
+    const nx = axis === 'x' ? -x : x, ny = axis === 'y' ? -y : y;
+    let val = `${nx} ${ny}`;
+    if (nx === 1 && ny === 1) {
+      // 「共通」に反転が入っているとき、PC・SP だけの側で戻すなら、消さずに 1 1 と書く（消すと共通の反転が効いてしまう）
+      const base = media !== 'all' ? parseScale(ruleFor('all', sel).scale)[0] * parseScale(ruleFor('all', sel).scale)[1] : 1;
+      val = base !== 1 ? '1 1' : '';
+    }
+    setProp('scale', val, sel);
+    renderAll(); updateBoxes();
+    const [fx, fy] = parseScale(getVal('scale', sel).v);
+    setStatus(`${axis === 'x' ? '左右' : '上下'}を反転しました${(axis === 'x' ? fx : fy) < 0 ? '' : '（元に戻しました）'}。もう一度押すと戻ります。`, 'ok');
+  }
+  function flipControl(sel) {
+    const [x, y] = parseScale(getVal('scale', sel).v);
+    return h('div', { class: 'flip' },
+      h('button', { class: 'btn' + (x < 0 ? ' on' : ''), title: '選んだ要素を左右に反転（Shift+H）。もう一度押すと戻ります', onclick: () => flipBy('x', sel) }, '左右反転'),
+      h('button', { class: 'btn' + (y < 0 ? ' on' : ''), title: '選んだ要素を上下に反転（Shift+V）。もう一度押すと戻ります', onclick: () => flipBy('y', sel) }, '上下反転'));
   }
 
   // 余白の上下左右を Alt＋クリックで同時選択（同じ値を一度に入れる）。描き直しても残るよう、要素とプロパティごとに覚える
@@ -2938,6 +2968,11 @@
     const altC = e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC';
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
+    // Shift+H：左右反転、Shift+V：上下反転（Figma と同じ）。何か選んでいるときだけ
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyH' || e.code === 'KeyV') && !typing && !editable && !e.isComposing && !collapsed
+      && ctlSel && (tab === 'element' || tab === 'group') && (selected || tab === 'group')) {
+      e.preventDefault(); e.stopPropagation(); flipBy(e.code === 'KeyH' ? 'x' : 'y', ctlSel); return;
+    }
     const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
     // 範囲選択中に Enter：選んだ要素のうち最初の文字要素で文章の編集を始める（Figma の Enter と同じ感覚）
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && e.keyCode !== 229 && isMulti() && !(shadow.activeElement && shadow.activeElement.tagName === 'BUTTON')) {
