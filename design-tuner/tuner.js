@@ -2554,7 +2554,7 @@
   }
   for (const hd of rh.querySelectorAll('i, b')) {
     const kind = hd.dataset.h;   // t r b l / tl tr br bl。動かした辺の反対側は止めたまま
-    hd.title = isImgEl(selected) ? 'ドラッグで大きさを変える（縦横比そのまま。Shift を押しながらで縦横を別々に）' : 'ドラッグで大きさを変える';
+    hd.title = isImgEl(selected) ? (kind.length === 2 ? 'ドラッグで大きさを変える（縦横比そのまま。Shift を押しながらで縦横を別々に）' : 'ドラッグで幅だけ／高さだけを変える（はみ出す分は切り取って表示）') : 'ドラッグで大きさを変える';
     let st = null;
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !selected || !ctlSel) return;
@@ -2572,13 +2572,21 @@
       const V = kind.includes('t') ? -1 : kind.includes('b') ? 1 : 0;   // 縦に広げる向き
       let w = st.w, hh = st.h;
       const cropBox = st.img && cropping && cropping.el === selected;   // トリミング中は枠だけ変える（中の写真は cover で切り取られる）
-      if (st.img && !e.shiftKey && !cropBox) {   // 画像：縦横比そのまま。幅を決めて高さは auto
+      const edge = !H || !V;   // 辺（上下左右）をつかんだ：画像でも幅だけ・高さだけを自由に変える
+      if (st.img && !e.shiftKey && !cropBox && !edge) {   // 画像の四隅：縦横比そのまま。幅を決めて高さは auto
         const kw = H ? (st.w + H * dx) / st.w : 0, kh = V ? (st.h + V * dy) / st.h : 0;
         const k = H && V ? Math.max(kw, kh) : (H ? kw : kh);
         w = Math.max(16, Math.round(st.w * k));
         setProp('width', w + 'px', st.sel); setProp('height', 'auto', st.sel);
         hh = Math.round(w * st.h / st.w);
       } else {
+        if (st.img && edge) {   // 画像の辺：反対の向きの寸法はいまの大きさで止め、伸び縮みでゆがまないよう切り取り表示（cover）にする
+          if (!st.fixed) {
+            st.fixed = true;
+            if (H) setProp('height', Math.round(st.h) + 'px', st.sel); else setProp('width', Math.round(st.w) + 'px', st.sel);
+            if (selected.tagName === 'IMG' && getComputedStyle(selected).objectFit === 'fill') setProp('object-fit', 'cover', st.sel);
+          }
+        }
         if (H) { w = Math.max(16, Math.round(st.w + H * dx)); setProp('width', w + 'px', st.sel); }
         if (V) {
           hh = Math.max(8, Math.round(st.h + V * dy));
@@ -2607,7 +2615,7 @@
     hd.addEventListener('pointercancel', end);
     hd.addEventListener('dblclick', () => {   // ダブルクリックで大きさの調整を消す
       if (!ctlSel) return;
-      for (const p of ['width', 'height', 'min-height']) setProp(p, '', ctlSel);
+      for (const p of ['width', 'height', 'min-height', 'object-fit']) setProp(p, '', ctlSel);
       renderAll(); updateBoxes();
     });
   }
