@@ -2459,7 +2459,7 @@
   const hoverBox = $('.hover'), selBox = $('.sel'), mBox = $('.sel-margin'), pBox = $('.sel-padding');
   const inPanel = e => e.composedPath().includes(hostEl);
   function place(el, box) {
-    const r = el.getBoundingClientRect();
+    const r = boxRect(el);
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   }
   // 選んでいる要素の枠は、選択モードをオフにしても残す（グループタブとパネルをたたんだ時だけ消す）
@@ -2544,7 +2544,7 @@
     placeHandles();
     placeBands();
     selBox.querySelector('.tag').textContent = describe(selected);
-    const r = selected.getBoundingClientRect();
+    const r = boxRect(selected);
     const cs = getComputedStyle(selected);
     const px = k => parseFloat(cs[k]) || 0;
     const [mt, mr, mb, ml] = SIDES.map(s => Math.max(0, px('margin' + s[0].toUpperCase() + s.slice(1))));
@@ -2706,7 +2706,7 @@
       node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
       bandEls.push(node); bandsEl.append(node);
     }
-    const r = ok ? el.getBoundingClientRect() : null;
+    const r = ok ? boxRect(el) : null;
     placeBottomBand(ok, r);
     bandEls.forEach((node, i) => {
       if (!r || !stops[i]) { node.style.display = 'none'; return; }
@@ -2720,7 +2720,7 @@
     const el = selected;
     const ok = el && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && (isImgEl(el) || getComputedStyle(el).display !== 'inline');
     if (!ok) { rh.style.display = 'none'; return; }
-    const r = el.getBoundingClientRect();
+    const r = boxRect(el);
     rh.classList.toggle('img', isImgEl(el));
     rh.classList.toggle('norot', !!cropping);   // トリミング中は回転の持ち手を出さない
     Object.assign(rh.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
@@ -2759,7 +2759,7 @@
     let st = null;
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !selected || !ctlSel) return;
-      const r = selected.getBoundingClientRect();
+      const r = boxRect(selected);
       const t0 = parseTranslate(ruleFor(media, ctlSel).translate);
       st = { mx: e.clientX, my: e.clientY, w: r.width, h: r.height, img: isImgEl(selected), sel: ctlSel, r, tx: t0.x, ty: t0.y };
       hd.setPointerCapture(e.pointerId);
@@ -2796,7 +2796,7 @@
         }
       }
       // 反対側の辺を止めておく（左や上をつかんだら右・下が、右や下をつかんだら左・上が動かないよう translate で合わせる）
-      const now = selected.getBoundingClientRect();
+      const now = boxRect(selected);
       const cur = parseTranslate(ruleFor(media, st.sel).translate);
       let nx = cur.x, ny = cur.y;
       if (H === -1 || (H === 0 && st.img && V)) nx += (H === -1 ? st.r.right - now.right : st.r.left - now.left);
@@ -2867,6 +2867,61 @@
     const base = list.indexOf(selected) >= 0 ? list.indexOf(selected) : list.indexOf(pickAt(e));
     return list[(base + 1) % list.length];
   }
+  // 写真の拡大（トリミング中）。<img> は transform: translate(TX, TY) scale(k) ＋ clip-path で見える範囲を元の枠に保つ。いまの k・TX・TY は computed から読み戻す
+  const zoomOf = el => {
+    if (!el || el.tagName !== 'IMG') return null;
+    const cs = getComputedStyle(el);
+    if (!/^inset\(/.test(cs.clipPath)) return null;
+    const m = cs.transform.match(/^matrix\(\s*([-\d.e]+),\s*0,\s*0,\s*([-\d.e]+),\s*([-\d.e]+),\s*([-\d.e]+)\)$/);
+    if (!m || Math.abs(m[1] - m[2]) > 1e-6 || +m[1] <= 1.0001) return null;
+    return { k: +m[1], tx: +m[3], ty: +m[4] };
+  };
+  // 拡大した写真は getBoundingClientRect が大きくなるので、元の枠の位置・大きさに直す（選択の枠・つまみ用）
+  const boxRect = el => {
+    const r = el.getBoundingClientRect(), z = zoomOf(el);
+    if (!z) return r;
+    const w = r.width / z.k, hh = r.height / z.k;
+    return new DOMRect(r.left + r.width / 2 - z.tx - w / 2, r.top + r.height / 2 - z.ty - hh / 2, w, hh);
+  };
+  const ZMIN = 1, ZMAX = 4;
+  function setImgZoom(el, sel, k, tx, ty) {
+    k = Math.min(ZMAX, Math.max(ZMIN, Math.round(k * 100) / 100));
+    if (k <= 1.0001) { for (const p of ['transform', 'clip-path', 'transform-origin']) setProp(p, '', sel); return { k: 1, tx: 0, ty: 0 }; }
+    const W = el.offsetWidth, H = el.offsetHeight;
+    tx = Math.min(W / 2 * (k - 1), Math.max(-W / 2 * (k - 1), tx)); ty = Math.min(H / 2 * (k - 1), Math.max(-H / 2 * (k - 1), ty));
+    tx = Math.round(tx * 10) / 10; ty = Math.round(ty * 10) / 10;
+    const r1 = v => Math.round(v * 10) / 10;
+    const l = W / 2 - (W / 2 + tx) / k, rt = W / 2 + (W / 2 - tx) / k, t = H / 2 - (H / 2 + ty) / k, b = H / 2 + (H / 2 - ty) / k;
+    setProp('transform', `translate(${tx}px, ${ty}px) scale(${k})`, sel);
+    setProp('transform-origin', '50% 50%', sel);
+    const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;   // 角丸の写真は、拡大しても見た目の角丸が同じになるように（拡大前の半径 ÷ k）
+    setProp('clip-path', `inset(${r1(t)}px ${r1(W - rt)}px ${r1(H - b)}px ${r1(l)}px${rad ? ` round ${r1(rad / k)}px` : ''})`, sel);
+    return { k, tx, ty };
+  }
+  // 背景画像：background-size を「写真の元の大きさ × cover の倍率 × k」の px にする（k=1 は cover）
+  function bgCoverSize(c) {
+    const r = c.el.getBoundingClientRect(), nw = c.im.naturalWidth || r.width, nh = c.im.naturalHeight || r.height;
+    const cv = Math.max(r.width / nw, r.height / nh);
+    return { nw, nh, cv, r };
+  }
+  function setBgZoom(c, k) {
+    k = Math.min(ZMAX, Math.max(ZMIN, Math.round(k * 100) / 100));
+    if (k <= 1.0001) { setProp('background-size', 'cover', c.sel); return 1; }
+    const { nw, nh, cv } = bgCoverSize(c);
+    setProp('background-size', `${Math.round(nw * cv * k * 10) / 10}px ${Math.round(nh * cv * k * 10) / 10}px`, c.sel);
+    return k;
+  }
+  function cropZoomBy(f, reset) {
+    const c = cropping; if (!c) return;
+    const k0 = c.k, k = reset ? 1 : k0 * f;
+    if (c.isImg) {
+      const nz = setImgZoom(c.el, c.sel, k, (c.tx || 0) * (k0 > 0 ? Math.min(ZMAX, Math.max(ZMIN, k)) / k0 : 1), (c.ty || 0) * (k0 > 0 ? Math.min(ZMAX, Math.max(ZMIN, k)) / k0 : 1));
+      c.k = nz.k; c.tx = nz.tx; c.ty = nz.ty;
+    } else c.k = setBgZoom(c, k);
+    rh.querySelector('.rhsize').textContent = `拡大 ${Math.round(c.k * 100)}%`;
+    rh.classList.add('on'); clearTimeout(c.zt); c.zt = setTimeout(() => { if (!cropDrag) rh.classList.remove('on'); }, 900);
+    updateBoxes();
+  }
   function startCrop(el) {
     if (!ctlSel) return;
     const isImg = el.tagName === 'IMG';
@@ -2876,15 +2931,22 @@
       // 枠の大きさを今のままに固定してから cover にする（縦横比を崩して伸ばしていた画像も、切り取りに変わる）
       if (cs.objectFit !== 'cover') { setProp('width', Math.round(r.width) + 'px', ctlSel); setProp('height', Math.round(r.height) + 'px', ctlSel); setProp('object-fit', 'cover', ctlSel); }
     } else if (cs.backgroundSize === 'auto' || cs.backgroundSize === 'auto auto') setProp('background-size', 'cover', ctlSel);
-    cropping = { el, sel: ctlSel, isImg };
+    cropping = { el, sel: ctlSel, isImg, k: 1, tx: 0, ty: 0 };
+    if (isImg) { const z = zoomOf(el); if (z) Object.assign(cropping, z); }
+    else {
+      const im = new Image(); im.src = (cs.backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || ''; cropping.im = im;
+      const m = cs.backgroundSize.match(/^([\d.]+)px/);
+      if (m && im.naturalWidth) { const { nw, cv } = bgCoverSize(cropping); cropping.k = Math.min(ZMAX, Math.max(ZMIN, +m[1] / (nw * cv))); }
+    }
     rh.classList.add('crop');
+    hostEl.shadowRoot.activeElement?.blur();   // 指示欄などに入力の印が残っていると、＋−0 のキーが効かないので外す
     document.documentElement.style.cursor = 'grab';
-    setStatus('トリミング中：写真をドラッグで動かす（四隅・辺で枠の大きさ）。Enter／Esc／外をクリックで終わり。', 'ok');
+    setStatus('トリミング中：写真をドラッグで動かす・ホイール／ピンチ／＋−で拡大縮小（0 で元の大きさ）・四隅・辺で枠の大きさ。Enter／Esc／外をクリックで終わり。', 'ok');
     updateBoxes();
   }
   function endCrop() {
     if (!cropping) return;
-    cropping = null; rh.classList.remove('crop');
+    clearTimeout(cropping.zt); cropping = null; rh.classList.remove('crop');
     document.documentElement.style.cursor = selecting ? 'crosshair' : '';
     setStatus('トリミングを終えました。保存すると CSS に書き込みます。', 'ok');
     renderAll(); updateBoxes();
@@ -2895,11 +2957,16 @@
     if (!cropping || e.button !== 0 || inPanel(e)) return;
     if (!cropping.el.contains(e.target)) { endCrop(); return; }
     e.preventDefault(); e.stopPropagation();
-    const el = cropping.el, cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    const el = cropping.el, cs = getComputedStyle(el), r = boxRect(el);
+    if (cropping.isImg && cropping.k > 1.0001) {   // 拡大中の <img>：ドラッグで写真そのものを動かす（枠の外へは出ない）
+      cropDrag = { mx: e.clientX, my: e.clientY, pan: true, tx: cropping.tx, ty: cropping.ty, moved: false };
+      document.documentElement.style.cursor = 'grabbing';
+      return;
+    }
     // 枠からはみ出している量（これが 0 の向きには動かせない）
     let ow = 0, oh = 0;
     if (cropping.isImg) { const nw = el.naturalWidth || r.width, nh = el.naturalHeight || r.height; const k = Math.max(r.width / nw, r.height / nh); ow = nw * k - r.width; oh = nh * k - r.height; }
-    else { const im = new Image(); im.src = (cs.backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || ''; const nw = im.naturalWidth || r.width, nh = im.naturalHeight || r.height; const k = Math.max(r.width / nw, r.height / nh); ow = nw * k - r.width; oh = nh * k - r.height; }
+    else { const { nw, nh, cv } = bgCoverSize(cropping); ow = nw * cv * cropping.k - r.width; oh = nh * cv * cropping.k - r.height; }
     const [px, py] = pctPair(cropping.isImg ? cs.objectPosition : `${cs.backgroundPositionX} ${cs.backgroundPositionY}`);
     cropDrag = { mx: e.clientX, my: e.clientY, px, py, ow, oh, moved: false };
     document.documentElement.style.cursor = 'grabbing';
@@ -2909,6 +2976,13 @@
     e.preventDefault(); e.stopPropagation();
     const dx = e.clientX - cropDrag.mx, dy = e.clientY - cropDrag.my;
     if (Math.hypot(dx, dy) > 2) cropDrag.moved = true;
+    if (cropDrag.pan) {
+      const nz = setImgZoom(cropping.el, cropping.sel, cropping.k, cropDrag.tx + dx, cropDrag.ty + dy);
+      cropping.tx = nz.tx; cropping.ty = nz.ty;
+      rh.querySelector('.rhsize').textContent = `拡大 ${Math.round(cropping.k * 100)}%`;
+      rh.classList.add('on'); updateBoxes();
+      return;
+    }
     const clamp = v => Math.min(100, Math.max(0, Math.round(v * 10) / 10));
     const x = cropDrag.ow > 0.5 ? clamp(cropDrag.px - dx / cropDrag.ow * 100) : cropDrag.px;   // 写真を右へ動かす＝見える所は左へ
     const y = cropDrag.oh > 0.5 ? clamp(cropDrag.py - dy / cropDrag.oh * 100) : cropDrag.py;
@@ -2925,8 +2999,19 @@
     document.documentElement.style.cursor = 'grab';
   }, true);
   document.addEventListener('keydown', e => {
-    if (cropping && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); e.stopImmediatePropagation(); endCrop(); }
+    if (cropping && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); e.stopImmediatePropagation(); endCrop(); return; }
+    if (cropping && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(hostEl.shadowRoot.activeElement?.tagName || '') && !editing) {
+      if (e.key === '+' || e.key === '=' || e.key === ';') { e.preventDefault(); e.stopImmediatePropagation(); cropZoomBy(1.1); }
+      else if (e.key === '-') { e.preventDefault(); e.stopImmediatePropagation(); cropZoomBy(1 / 1.1); }
+      else if (e.key === '0') { e.preventDefault(); e.stopImmediatePropagation(); cropZoomBy(1, true); }
+    }
   }, true);
+  // トリミング中、写真の上でホイール／トラックパッド（ピンチは ctrl 付きのホイール）→ 拡大縮小。ページはスクロールさせない
+  document.addEventListener('wheel', e => {
+    if (!cropping || inPanel(e) || !cropping.el.contains(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    cropZoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)));
+  }, { capture: true, passive: false });
 
   // ---------- 動かすときの吸着（Figma のように、中央や端に近づくとカチッと止まり、ピンクの線が出る） ----------
   const SNAP = 6, SNAP_C = 16;   // 端は 6px、中央は 16px 以内で吸い付く（中央は強めに）
@@ -3184,7 +3269,7 @@
     // パネルの指定が無いときは、ページ自身の CSS の translate から始める（0 から始めると、つかんだ瞬間に元の位置へ跳ぶ）
     const own = ruleFor(media, ctlSel).translate ?? (media !== 'all' ? ruleFor('all', ctlSel).translate : undefined);
     const { x, y } = parseTranslate(own != null ? own : getComputedStyle(selected).translate);
-    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: selected.getBoundingClientRect(), el: selected };
+    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: boxRect(selected), el: selected };
   }, true);
   document.addEventListener('mousemove', e => {
     if (!elDrag) return;
