@@ -632,6 +632,7 @@
     .bandh i{position:absolute;left:0;right:0;top:6px;border-top:2px dashed #1f6feb}
     .bandh b{position:absolute;right:8px;top:0;height:14px;line-height:14px;background:#1f6feb;color:#fff;font-size:11px;padding:0 6px;border-radius:7px;font-weight:700}
     .bandh em{position:absolute;left:8px;top:-22px;background:rgba(31,35,40,.9);color:#fff;font-style:normal;font-size:11px;padding:2px 8px;border-radius:6px;white-space:nowrap;display:none}
+    .bandh.bot{pointer-events:none}.bandh.bot b,.bandh.bot em{pointer-events:auto}
     .bandh.on em{display:block}.bandh:hover i,.bandh.on i{border-top-color:#0b4bb3}
     .rh{position:fixed;pointer-events:none;display:none}
     .rh i{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid #1f6feb;border-radius:2px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);z-index:1}
@@ -2595,6 +2596,79 @@
     for (const n of names) if (parseFloat(cs.getPropertyValue(n)) === px && /px\s*$/.test(cs.getPropertyValue(n).trim())) return n;
     return null;
   }
+  // 帯の下端：縦向き linear-gradient（くっきり切り替わる境目がある層）の最後の帯が、下から何px手前で終わるか
+  const colorOf = part => part.replace(/\s+(-?[\d.]+(px|%)|calc\(.*\))$/s, '');
+  function bandBottomInfo(el) {
+    const bg = getComputedStyle(el).backgroundImage;
+    if (!bg || !bg.includes('linear-gradient(')) return null;
+    const tops = hardStops(el);
+    if (!tops.length) return null;
+    const layers = splitTop(bg);
+    const li = layers.findIndex(l => l === tops[0].layer);
+    if (li < 0) return null;
+    const m = layers[li].match(/^linear-gradient\((.*)\)$/s);
+    let parts = splitTop(m[1]), dir = '';
+    if (/^(to |-?[\d.]+(deg|turn|rad|grad))/.test(parts[0])) { dir = parts[0]; parts = parts.slice(1); }
+    if (parts.length < 3) return null;
+    const calcRe = /calc\(\s*100%\s*-\s*([\d.]+)px\s*\)$/;
+    const n = parts.length, last = parts[n - 1], prev = parts[n - 2];
+    let N = 0, base;
+    if (calcRe.test(prev) && /\s0(px)?$/.test(last)) { N = parseFloat(prev.match(calcRe)[1]); base = parts.slice(0, -2); }
+    else {
+      const e = last.match(/\s(-?[\d.]+)(px|%)$/);
+      if (/calc\(/.test(last) || (e && !(e[2] === 'px' ? +e[1] === 0 : +e[1] >= 100))) return null;
+      base = parts.slice();
+    }
+    const bandColor = colorOf(N ? prev : last), firstColor = colorOf(parts[0]);
+    return { N, layers, li, dir, base, bandColor, firstColor, tops: tops.filter(t => t.layer === tops[0].layer), bg };
+  }
+  // 下端 N px の形に組み直した background-image（N=0 なら元の形）。上の境目に CSS 変数があれば var() のまま戻す
+  function bandBottomBg(el, info, N) {
+    let body = info.base.join(', ');
+    for (const t of info.tops) {
+      const name = bandVarFor(el, t.px);
+      if (name) body = body.replace(new RegExp(`(?<![\\d.])${t.px}px(?=,|$)`, 'g'), `var(${name})`);
+    }
+    if (N > 0) body += `, ${info.bandColor} calc(100% - ${N}px), ${info.firstColor} 0px`;
+    const layers = info.layers.slice();
+    layers[info.li] = `linear-gradient(${info.dir ? info.dir + ', ' : ''}${body})`;
+    return layers.join(', ');
+  }
+  let botDrag = null, botNode = null;
+  function placeBottomBand(ok, r) {
+    if (!botNode) {
+      const lab = h('em', {}), node = h('div', { class: 'bandh bot', title: 'ドラッグで色の帯の下端を動かす（Shift で10px ずつ）' }, h('i'), h('b', {}, '↕'), lab);
+      node._lab = lab;
+      node.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || !selected || !ctlSel) return;
+        const info = bandBottomInfo(selected); if (!info) return;
+        botDrag = { y0: e.clientY, n0: info.N, info, el: selected, sel: ctlSel };
+        node.setPointerCapture(e.pointerId); node.classList.add('on'); lab.textContent = `帯の下端 ${info.N}px`;
+        e.preventDefault(); e.stopPropagation();
+      });
+      node.addEventListener('pointermove', e => {
+        if (!botDrag) return;
+        let v = botDrag.n0 - (e.clientY - botDrag.y0);   // 上へ引くほど、帯の下の元の色が増える
+        v = e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v);
+        v = Math.max(0, Math.min(v, botDrag.el.clientHeight));
+        setProp('background-image', bandBottomBg(botDrag.el, botDrag.info, v), botDrag.sel);
+        lab.textContent = `帯の下端 ${v}px`;
+        updateBoxes();
+      });
+      const end = () => {
+        if (!botDrag) return;
+        botDrag = null; node.classList.remove('on');
+        renderAll(); updateBoxes();
+        setStatus('帯の下端を動かしました。保存すると CSS に書き込みます。', 'ok');
+      };
+      node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
+      botNode = node; $('.rh').after(node);   // 大きさ変更のつまみ（下の辺）より手前に出す
+    }
+    const info = ok ? bandBottomInfo(selected) : null;
+    if (!info || !r) { if (!botDrag) botNode.style.display = 'none'; return; }
+    if (!botDrag) botNode._lab.textContent = `帯の下端 ${info.N}px`;
+    Object.assign(botNode.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + selected.clientTop + selected.clientHeight - info.N + 'px' });
+  }
   let bandDrag = null;
   function placeBands() {
     const el = selected;
@@ -2618,7 +2692,7 @@
         v = e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v);
         v = Math.max(0, v);
         if (bandDrag.name) setProp(bandDrag.name, v + 'px', bandDrag.sel);
-        else setProp('background-image', bandDrag.bg0.split(`${bandDrag.v0}px`).join(`${v}px`), bandDrag.sel);
+        else setProp('background-image', bandDrag.bg0.replace(new RegExp(`(?<![\\d.])(?<!- )${bandDrag.v0}px`, 'g'), `${v}px`), bandDrag.sel);   // calc(100% - Npx) の中の同じ数字は書き換えない
         lab.textContent = `色の境目 ${v}px`;
         updateBoxes();
       });
@@ -2633,6 +2707,7 @@
       bandEls.push(node); bandsEl.append(node);
     }
     const r = ok ? el.getBoundingClientRect() : null;
+    placeBottomBand(ok, r);
     bandEls.forEach((node, i) => {
       if (!r || !stops[i]) { node.style.display = 'none'; return; }
       Object.assign(node.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + el.clientTop + stops[i].px + 'px' });
