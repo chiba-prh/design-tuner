@@ -48,7 +48,44 @@
       if (e.origin !== location.origin || e.source !== parent) return;
       const d = e.data || {};
       if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector); else if (d.type === 'dt-scroll') syncScroll(d); else if (d.type === 'dt-scrollto') scrollTo({ top: d.y || 0, behavior: 'auto' });
+      else if (d.type === 'dt-mode') { selecting = !!d.selecting; document.documentElement.style.cursor = selecting ? 'crosshair' : ''; if (!selecting) hoverSel = null; updBoxes(); }
+      else if (d.type === 'dt-sel') { selSel = d.selector || null; selLabel = d.label || ''; updBoxes(); }
+      else if (d.type === 'dt-hoverbox') { hoverSel = d.selector || null; updBoxes(); }
     });
+    // 親の「選択モード」がオンのとき：クリックで要素を選ぶ（ページ自身の動作は止める）。選んだ要素・ホバーの枠はここに描く
+    let selecting = false, selSel = null, selLabel = '', hoverSel = null;
+    const mkBox = (id, css) => { let b = document.getElementById(id); if (!b) { b = document.createElement('div'); b.id = id; b.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483646;display:none;box-sizing:border-box;' + css; document.documentElement.append(b); } return b; };
+    const placeBox = (b, sel, label) => {
+      let el = null; try { el = sel && document.querySelector(sel); } catch {}
+      if (!el) { b.style.display = 'none'; return; }
+      const r = el.getBoundingClientRect();
+      Object.assign(b.style, { display: 'block', left: r.left + scrollX + 'px', top: r.top + scrollY + 'px', width: r.width + 'px', height: r.height + 'px' });
+      if (label !== undefined) b.firstChild.textContent = label;
+    };
+    const updBoxes = () => {
+      const sb = mkBox('__dt-pvsel', 'border:2px solid #1f6feb;background:rgba(31,111,235,.08)');
+      if (!sb.firstChild) { const t = document.createElement('span'); t.style.cssText = 'position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:11px/18px system-ui,sans-serif;padding:0 6px;white-space:nowrap;border-radius:3px 3px 0 0'; sb.append(t); }
+      placeBox(sb, selSel, selLabel);
+      placeBox(mkBox('__dt-pvhover', 'border:1px solid #1f6feb;background:rgba(31,111,235,.06)'), selecting ? hoverSel : null);
+    };
+    setInterval(updBoxes, 250);
+    const swallow = e => { if (selecting) { e.preventDefault(); e.stopPropagation(); } };
+    for (const t of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'dblclick', 'auxclick', 'contextmenu', 'dragstart', 'submit']) addEventListener(t, swallow, true);
+    addEventListener('click', e => {
+      if (!selecting) return;
+      e.preventDefault(); e.stopPropagation();
+      parent.postMessage({ type: 'dt-click', x: e.clientX, y: e.clientY, meta: e.metaKey || e.ctrlKey }, location.origin);
+      try { parent.focus(); } catch {}   // キー操作（⌘Z・Esc など）が親のパネルに届くように
+    }, true);
+    let hv = 0;
+    addEventListener('mousemove', e => {
+      if (!selecting || hv) return;
+      const x = e.clientX, y = e.clientY;
+      hv = requestAnimationFrame(() => { hv = 0; parent.postMessage({ type: 'dt-hover', x, y }, location.origin); });
+    }, true);
+    addEventListener('keydown', e => {   // 画面の中にフォーカスがあっても、Esc と ⌘/Ctrl のキーは親のパネルへ渡す
+      if (e.key === 'Escape' || e.metaKey || e.ctrlKey) parent.postMessage({ type: 'dt-key', key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey }, location.origin);
+    }, true);
     const ready = () => parent.postMessage({ type: 'dt-preview-ready' }, location.origin);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
     return;
@@ -132,10 +169,12 @@
   const simple = el => el.tagName.toLowerCase() + classesOf(el).map(c => '.' + CSS.escape(c)).join('');
   const count = sel => { try { return document.querySelectorAll(sel).length; } catch { return 0; } };
   function uniqueSelector(el) {
+    const doc = el.ownerDocument || document;   // プレビューの iframe の中の要素にも使えるように
+    const count = sel => { try { return doc.querySelectorAll(sel).length; } catch { return 0; } };
     if (el.id && /^[A-Za-z][\w-]*$/.test(el.id) && count('#' + el.id) === 1) return '#' + el.id;
     const parts = [];
     let cur = el;
-    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+    while (cur && cur.nodeType === 1 && cur !== doc.documentElement) {
       if (cur !== el && cur.id && /^[A-Za-z][\w-]*$/.test(cur.id) && count('#' + cur.id) === 1) {
         parts.unshift('#' + cur.id);
         const sel = parts.join(' > ');
@@ -2408,6 +2447,7 @@
   }
   function updateBoxes() {
     pvFocus();
+    pvSelState();
     if (editing) placeEditLabel();
     drawGroupBoxes();
     drawRefBoxes();
@@ -2630,18 +2670,19 @@
     const el = e.target;
     if (!el || el.nodeType !== 1 || MEDIA_TAGS.test(el.tagName)) return el;
     // pointer-events:none の画像は取れないので、その位置に見た目で重なっている画像（取れた要素より後ろに書かれたもの＝手前）を優先して選ぶ（文字の上に重ねた画像も）
-    const over = [...document.images].filter(i => {
+    const doc = el.ownerDocument || document;
+    const over = [...doc.images].filter(i => {
       if (i === el || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') return false;
       const r = i.getBoundingClientRect();
       return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && (el.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
     });
     if (over.length) return over[over.length - 1];
     if ((el.innerText || '').trim()) return el;
-    const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== document.documentElement && x !== document.body);
+    const stack = doc.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== doc.documentElement && x !== doc.body);
     const m = stack.find(x => MEDIA_TAGS.test(x.tagName) || hasBg(x));
     if (m) return m.tagName === 'PICTURE' ? (m.querySelector('img') || m) : m;
     // pointer-events:none の画像は上の一覧に出ないので、その位置にある画像のうち後ろに書かれたもの（＝手前）を選ぶ
-    const hit = [...document.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && getComputedStyle(i).visibility !== 'hidden'; });
+    const hit = [...doc.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && getComputedStyle(i).visibility !== 'hidden'; });
     return hit.length ? hit[hit.length - 1] : el;
   }
   // ⌘（Windows は Ctrl）＋クリック：その位置で重なっている要素を、いま選んでいるものの奥へ1つずつ選ぶ（いちばん奥まで行ったら手前に戻る）
@@ -3270,6 +3311,54 @@
     for (const v of pvLive()) v.frame.contentWindow.postMessage({ type: 'dt-live', css: liveStyle.textContent, fonts, overrides: config.overrides }, location.origin);
   }
   function pvSchedule() { if (pvOpen && !pvTimer) pvTimer = setTimeout(() => { pvTimer = null; pvSend(); }, 80); }
+  // プレビューの中でも要素を選べるように：選択モード・選んでいる要素・ホバーを、各画面へ知らせる
+  function pvSelState() {
+    if (!pvOpen) return;
+    const sel = selected && document.contains(selected) && !isMulti() && tab === 'element' ? currentSelector() : null;
+    const label = sel ? `${describe(selected)}　※数値はパネルで変えてください` : '';
+    for (const v of pvLive()) {
+      const key = `${selecting ? 1 : 0}|${sel}|${label}`;
+      if (v.selKey === key) continue;
+      v.selKey = key;
+      v.frame.contentWindow.postMessage({ type: 'dt-mode', selecting }, location.origin);
+      v.frame.contentWindow.postMessage({ type: 'dt-sel', selector: sel, label }, location.origin);
+    }
+  }
+  // プレビューの中でクリックした要素を、親ページの同じ要素として選ぶ。適用先（media）はその画面の幅に合わせる
+  function pvSelectFrom(v, x, y) {
+    const doc = v.frame.contentDocument; if (!doc) return;
+    const t = doc.elementFromPoint(x, y);
+    const el = pickAt({ target: t, clientX: x, clientY: y });
+    if (!el || el.nodeType !== 1 || el === doc.documentElement || el === doc.body) return;
+    const sel = uniqueSelector(el);
+    let mine = null; try { mine = document.querySelector(sel); } catch {}
+    if (!mine) { setStatus('この要素は、PC 側のページに見つかりませんでした。', 'err'); return; }
+    if (mine !== selected) pushSel();
+    selected = mine; scope = 'one'; childTrail = []; multiSel = [];
+    const bpv = +config.breakpoint || 768;
+    media = v.w >= bpv ? 'pc' : 'sp';
+    hoverBox.style.display = 'none';
+    tab = 'element';
+    v.focusSel = sel;   // 選んだ画面自身は、選び直しでスクロールさせない
+    renderAll(); updateBoxes();
+    setStatus(`${v.name}画面（${v.w}px）で選びました。直すと${media === 'pc' ? 'PC' : 'SP'}だけに効きます（${describe(mine)}）`, 'ok');
+  }
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data) return;
+    const d = e.data;
+    if (!['dt-click', 'dt-hover', 'dt-key'].includes(d.type)) return;
+    const v = pvShown().find(x => x.frame && x.frame.contentWindow === e.source);
+    if (!v) return;
+    if (d.type === 'dt-click' && selecting) pvSelectFrom(v, d.x, d.y);
+    else if (d.type === 'dt-hover' && selecting) {
+      const doc = v.frame.contentDocument; if (!doc) return;
+      const el = pickAt({ target: doc.elementFromPoint(d.x, d.y), clientX: d.x, clientY: d.y });
+      let sel = null; try { if (el && el.nodeType === 1 && el !== doc.documentElement && el !== doc.body) sel = uniqueSelector(el); } catch {}
+      v.frame.contentWindow.postMessage({ type: 'dt-hoverbox', selector: sel }, location.origin);
+    } else if (d.type === 'dt-key') {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: d.key, code: d.code, metaKey: d.metaKey, ctrlKey: d.ctrlKey, shiftKey: d.shiftKey, altKey: d.altKey, bubbles: true, cancelable: true }));
+    }
+  });
   function pvFocus() {
     if (!pvOpen) return;
     const sel = selected && document.contains(selected) ? currentSelector() : null;
@@ -3326,7 +3415,7 @@
     if (e.origin !== location.origin || !e.data || e.data.type !== 'dt-preview-ready') return;
     const v = pvShown().find(x => x.frame && x.frame.contentWindow === e.source);
     if (!v) return;
-    v.loaded = true; v.focusSel = null; pvSend(); pvFocus();
+    v.loaded = true; v.focusSel = null; v.selKey = null; pvSend(); pvFocus(); pvSelState();
     if (v.restoreY != null && !pvSync) {   // 読み直したあとは、前のスクロール位置へ（画像の読み込みで高さが変わるので少し待ってもう一度）
       const y = v.restoreY, go = () => { try { v.frame.contentWindow.postMessage({ type: 'dt-scrollto', y }, location.origin); } catch {} };
       go(); setTimeout(go, 600); v.restoreY = null;
