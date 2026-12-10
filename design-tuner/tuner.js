@@ -976,8 +976,25 @@
     if (cs.boxShadow && cs.boxShadow !== 'none') return true;
     return ['Top', 'Right', 'Bottom', 'Left'].some(s => parseFloat(cs['border' + s + 'Width']) > 0 && cs['border' + s + 'Style'] !== 'none' && !clear(cs['border' + s + 'Color']));
   };
+  // 四角が1つの画像（img・svg・video・canvas・背景画像だけの要素）の内側にすっぽり収まっているときは、その画像だけを選ぶ（いちばん手前のもの）
+  function imageUnder(L, R, T, B) {
+    const ok = el => {
+      if (el === hostEl || hostEl.contains(el) || el.closest('svg') && el.tagName.toUpperCase() !== 'SVG') return false;
+      const media = /^(IMG|SVG|VIDEO|CANVAS)$/i.test(el.tagName) || (hasBg(el) && !(el.innerText || '').trim());
+      if (!media) return false;
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      return r.width && r.height && L >= r.left && R <= r.right && T >= r.top && B <= r.bottom && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0;
+    };
+    const all = [...document.body.querySelectorAll('*')].filter(ok);
+    if (!all.length) return null;
+    const stack = document.elementsFromPoint((L + R) / 2, (T + B) / 2);
+    const seen = all.map(el => ({ el, i: stack.indexOf(el) })).filter(x => x.i >= 0).sort((a, b) => a.i - b.i)[0];
+    return seen ? seen.el : all[all.length - 1];   // pointer-events:none の画像は一覧に出ないので、DOM で後ろのもの（＝手前）
+  }
   function pickInRect(x1, y1, x2, y2, withBoxes = true) {
     const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
+    const one = imageUnder(L, R, T, B);
+    if (one) return [one];
     const hits = [];
     for (const el of document.body.querySelectorAll('*')) {
       if (el === hostEl || hostEl.contains(el) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SOURCE|BR)$/.test(el.tagName)) continue;
@@ -2401,7 +2418,15 @@
   // クリックした所の要素：文字の無い覆い（リンクの枠・飾りの div など）に当たったときは、その下のいちばん手前の画像を選ぶ
   function pickAt(e) {
     const el = e.target;
-    if (!el || el.nodeType !== 1 || MEDIA_TAGS.test(el.tagName) || (el.innerText || '').trim()) return el;
+    if (!el || el.nodeType !== 1 || MEDIA_TAGS.test(el.tagName)) return el;
+    // pointer-events:none の画像は取れないので、その位置に見た目で重なっている画像（取れた要素より後ろに書かれたもの＝手前）を優先して選ぶ（文字の上に重ねた画像も）
+    const over = [...document.images].filter(i => {
+      if (i === el || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') return false;
+      const r = i.getBoundingClientRect();
+      return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && (el.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    if (over.length) return over[over.length - 1];
+    if ((el.innerText || '').trim()) return el;
     const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== document.documentElement && x !== document.body);
     const m = stack.find(x => MEDIA_TAGS.test(x.tagName) || hasBg(x));
     if (m) return m.tagName === 'PICTURE' ? (m.querySelector('img') || m) : m;
