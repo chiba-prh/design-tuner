@@ -1951,6 +1951,7 @@
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
     { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
     main.append(bgExtras(sel, refEl, true));
+    main.append(markerBlock(sel, refEl, true));
     main.append(shadowBlock(sel, refEl, true));   // 影が見えているときは、よく使うにも出す   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
@@ -1965,6 +1966,7 @@
       if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
       if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
       main.append(propRow(p));
+      if (p.prop === 'color') main.append(markerBlock(sel, refEl, false));
       if (p.prop === 'background-color') { main.append(bgExtras(sel, refEl, false)); main.append(shadowBlock(sel, refEl, false)); }
     }
     main.append(h('div', { class: 'autobox' }));
@@ -2099,6 +2101,99 @@
     return box;
   }
 
+
+
+  // ---------- 文字の後ろ（マーカー・下線・波線・枠線）：種類を選ぶと、必要な CSS をまとめて書く。なし＝この調整で書いたものを消す ----------
+  const markerTwins = [];
+  const MK_PROPS = ['background-image', 'background-color', 'padding-left', 'padding-right', 'border-radius', 'box-decoration-break', '-webkit-box-decoration-break', 'border'];
+  const MK_DECO = ['text-decoration-line', 'text-decoration-style', 'text-decoration-color', 'text-decoration-thickness', 'text-underline-offset'];
+  function markerState(el) {
+    const cs = getComputedStyle(el);
+    const st = { type: 'none', hex: '#ffdeb9', pct: 38, thick: 2, offset: 3, padX: .2, radius: 0 };
+    const bi = cs.backgroundImage;
+    const gm = bi.match(/linear-gradient\([^,]*,?\s*(rgba?\([^)]*\)|transparent)\s+(\d+(?:\.\d+)?)%\s*,\s*(rgba?\([^)]*\))\s+[\d.]+%\)/);
+    const pad = parseFloat(cs.paddingLeft) / (parseFloat(cs.fontSize) || 16);
+    if (gm && /^(transparent|rgba\([^)]*,\s*0\))$/.test(gm[1])) { st.type = 'marker'; st.hex = toHex(gm[3]); st.pct = Math.round(100 - parseFloat(gm[2])); st.padX = Math.round(pad * 100) / 100; }
+    else if (/underline/.test(cs.textDecorationLine) || [...el.children].some(c => /underline/.test(getComputedStyle(c).textDecorationLine))) {
+      const c0 = /underline/.test(cs.textDecorationLine) ? cs : getComputedStyle([...el.children].find(c => /underline/.test(getComputedStyle(c).textDecorationLine)));
+      st.type = /wavy/.test(c0.textDecorationStyle) ? 'wavy' : 'underline'; st.hex = toHex(c0.textDecorationColor); st.thick = parseFloat(c0.textDecorationThickness) || 2; st.offset = parseFloat(c0.textUnderlineOffset) || 3;
+    }
+    else if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent' && /^inline/.test(cs.display)) { st.type = 'full'; st.hex = toHex(cs.backgroundColor); st.padX = Math.round(pad * 100) / 100; st.radius = parseFloat(cs.borderTopLeftRadius) || 0; }
+    else if (/^inline/.test(cs.display) && parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none') { st.type = 'box'; st.hex = toHex(cs.borderTopColor); st.thick = parseFloat(cs.borderTopWidth); st.padX = Math.round(pad * 100) / 100; st.radius = parseFloat(cs.borderTopLeftRadius) || 0; }
+    return st;
+  }
+  function markerBlock(sel, el, quick) {
+    const box = h('div', {});
+    if (!el || isMulti()) return box;
+    if (selected && document.contains(selected) && selected !== el) el = selected;
+    // 行の途中だけ折り返さないための .nb（inline-block）を選んでいるときは、それを包む span（マーカーや下線が付いている側）を対象にする
+    const par = el.parentElement;
+    if (scope === 'one' && el.classList.contains('nb') && par && par.tagName === 'SPAN' && ![...par.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) { el = par; sel = uniqueSelector(par); }
+    if (!([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || el.querySelector('.nb'))) return box;
+    if (quick) markerTwins.length = 0;
+    const star = splitTop(sel).map(x => x.trim() + ' *').join(', ');
+    const wrap = h('div', { class: 'markbox' });
+    const self = { refresh: () => build() };
+    markerTwins.push(self);
+    const sync = () => { for (const t of markerTwins) if (t !== self) t.refresh(); };
+    function build() {
+      wrap.replaceChildren();
+      const st = markerState(el);
+      const clearAll = () => { for (const k of MK_PROPS) setProp(k, '', sel); for (const k of MK_DECO) { setProp(k, '', sel); setProp(k, '', star); } };
+      const write = () => {
+        const c = st.hex, br = st.type === 'full' || st.type === 'box' ? `${st.radius}px` : '';
+        if (st.type === 'none') return;
+        if (st.type === 'marker') {
+          const x = 100 - st.pct;
+          setProp('background-image', `linear-gradient(transparent ${x}%, ${c} ${x}%)`, sel); setProp('background-color', 'transparent', sel);
+        } else if (st.type === 'full') { setProp('background-color', c, sel); setProp('background-image', 'none', sel); }
+        if (st.type === 'marker' || st.type === 'full' || st.type === 'box') {
+          setProp('padding-left', st.padX + 'em', sel); setProp('padding-right', st.padX + 'em', sel);
+          setProp('box-decoration-break', 'clone', sel); setProp('-webkit-box-decoration-break', 'clone', sel);
+          if (br) setProp('border-radius', br, sel);
+        }
+        if (st.type === 'box') setProp('border', `${st.thick}px solid ${c}`, sel);
+        if (st.type === 'underline' || st.type === 'wavy') {
+          for (const t of [sel, star]) {   // inline-block の子（.nb など）は親の下線が届かないので、子にも同じ指定を書く
+            setProp('text-decoration-line', 'underline', t); setProp('text-decoration-style', st.type === 'wavy' ? 'wavy' : 'solid', t);
+            setProp('text-decoration-color', c, t); setProp('text-decoration-thickness', st.thick + 'px', t); setProp('text-underline-offset', st.offset + 'px', t);
+          }
+        }
+      };
+      const pageHas = () => { const cs = getComputedStyle(el); return cs.backgroundImage !== 'none' || /underline/.test(cs.textDecorationLine) || parseFloat(cs.borderTopWidth) > 0 || (cs.backgroundColor !== 'rgba(0, 0, 0, 0)'); };
+      const sets = h('select', {}, ...[['none', 'なし'], ['marker', '下の方にマーカー'], ['full', '全体マーカー（ぬりつぶし）'], ['underline', '下線'], ['wavy', '波線'], ['box', '枠線（文字を囲む）']].map(([v, l]) => h('option', { value: v }, l)));
+      sets.value = st.type;
+      sets.addEventListener('change', () => {
+        clearAll(); st.type = sets.value;
+        if (st.type === 'none') { if (pageHas()) { setProp('background-image', 'none', sel); setProp('background-color', 'transparent', sel); for (const t of [sel, star]) setProp('text-decoration-line', 'none', t); setProp('border', 'none', sel); } }
+        else {
+          if (st.type === 'full') st.padX = st.padX || .2;
+          if (st.type !== 'marker' && st.type !== 'full' && /gradient\(/.test(getComputedStyle(el).backgroundImage)) setProp('background-image', 'none', sel);   // ページ自身のマーカーは、ほかの種類にしたら消す
+          write();
+        }
+        build(); sync();
+      });
+      wrap.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '文字の後ろ', h('small', {}, 'マーカー・下線')), h('div', { class: 'in' }, sets)));
+      if (st.type !== 'none') {
+        const num = (lab, k, min, max, step) => {
+          const i = h('input', { type: 'number', min, max, step, value: st[k] });
+          i.addEventListener('input', () => { const v = parseFloat(i.value); if (isNaN(v)) return; st[k] = Math.max(min, Math.min(max, v)); write(); sync(); });
+          return h('label', { class: 'shn' }, lab, i);
+        };
+        const colIn = colorInput(st.hex, v => { st.hex = toHex(resolveVar(v)); write(); sync(); });
+        const fields = [];
+        if (st.type === 'marker') fields.push(num('高さ%', 'pct', 10, 100, 1));
+        if (st.type === 'underline' || st.type === 'wavy') fields.push(num('太さ', 'thick', 1, 12, 1), num('下げる', 'offset', 0, 20, 1));
+        if (st.type === 'box') fields.push(num('太さ', 'thick', 1, 10, 1));
+        if (st.type === 'marker' || st.type === 'full' || st.type === 'box') fields.push(num('左右余白em', 'padX', 0, 2, .05));
+        if (st.type === 'full' || st.type === 'box') fields.push(num('角丸', 'radius', 0, 40, 1));
+        wrap.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '色'), h('div', { class: 'in' }, colIn, tokenSelect('color', v => { colIn.setValue(v); st.hex = toHex(resolveVar(v)); write(); sync(); }))),
+          h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '太さ・余白'), h('div', { class: 'in shin' }, ...fields)));
+      }
+    }
+    build();
+    return wrap;
+  }
 
   // ---------- 影（box-shadow・文字の影 text-shadow）：1つ目の影を、ずれ・ぼかし・広がり・色・濃さ・内側で調整。2つ目以降の影はそのまま残す ----------
   const shadowTwins = {};   // 「よく使う」と下のまとまりに同じ行が出るので、片方を変えたらもう片方も読み直す
