@@ -1746,6 +1746,36 @@
     gapTwins.push({ input });
     return row;
   }
+
+  // ---------- 枠線・塗りつぶし・影の あり／なし（ワンタッチ）。なし＝打ち消す指定を書く（色・太さは残すので、あり に戻すと元どおり） ----------
+  function onoffRow(sel, el, ps = '') {
+    const cs = ps ? getComputedStyle(el, ps) : gcs(el);
+    const none = c => c === 'rgba(0, 0, 0, 0)' || c === 'transparent';
+    const borderOn = hasBorder(cs);
+    const fillOn = !none(cs.backgroundColor) || (!ps && /gradient\(/.test(cs.backgroundImage));
+    const shadowOn = cs.boxShadow && cs.boxShadow !== 'none';
+    const cur = () => ps ? getComputedStyle(el, ps) : gcs(el);
+    const own = p => ruleFor(media, sel)[p];
+    const btn = (label, on, fn) => h('button', { class: 'btn' + (on ? ' on' : ''), title: `${label}を${on ? 'なしにする' : 'ありにする'}`, onclick: () => { fn(); renderAll(); updateBoxes(); } }, `${label}：${on ? 'あり' : 'なし'}`);
+    return h('div', { class: 'ctl onoff' }, h('div', { class: 'lab' }, 'あり／なし'), h('div', { class: 'in shin' },
+      btn('枠線', borderOn, () => {
+        if (borderOn) { setProp('border-style', 'none', sel); return; }
+        if (own('border-style') === 'none') setProp('border-style', '', sel);
+        if (!hasBorder(cur())) setProp('border', `2px solid ${tokens.some(t => t.name === '--mn-navy') ? 'var(--mn-navy)' : 'currentColor'}`, sel);
+      }),
+      btn('塗りつぶし', fillOn, () => {
+        if (fillOn) { setProp('background-color', 'transparent', sel); if (!ps && /gradient\(/.test(cs.backgroundImage)) setProp('background-image', 'none', sel); return; }   // 図形の画像（url）は消さない
+        if (own('background-color') === 'transparent') setProp('background-color', '', sel);
+        if (own('background-image') === 'none') setProp('background-image', '', sel);
+        const c = cur();
+        if (none(c.backgroundColor) && !/gradient\(/.test(c.backgroundImage)) setProp('background-color', '#ffffff', sel);
+      }),
+      btn('影', !!shadowOn, () => {
+        if (shadowOn) { setProp('box-shadow', 'none', sel); return; }
+        if (own('box-shadow') === 'none') setProp('box-shadow', '', sel);
+        const c = cur(); if (!c.boxShadow || c.boxShadow === 'none') setProp('box-shadow', '0px 6px 18px rgba(0, 0, 0, 0.16)', sel);
+      })));
+  }
   function parentGapRow(refEl) {
     if (refEl && !/flex|grid/.test(gcs(refEl).display) && [...refEl.children].filter(c => !SKIP_TAGS.test(c.tagName)).length >= 2) { const r = marginGapRow(refEl); if (r) return r; }
     const parent = refEl && refEl.parentElement;
@@ -1990,6 +2020,7 @@
     // よく使うもの（下のまとまりにも同じ項目があります）。画像などは文字の項目を除き、幅・高さ
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
+    if (!ctx.group || true) main.append(onoffRow(sel, selected && !isMulti() ? selected : refEl));
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
     if (hasBorder(selected && !isMulti() ? gcs(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
@@ -2008,7 +2039,8 @@
     for (const p of PROPS) {
       if (noText && p.sec === '文字') continue;
       if (p.when && !p.when(cs, refEl)) continue;
-      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); if (sec === '余白') { const pg2 = parentGapRow(refEl); if (pg2) main.append(pg2); } }   // 並びの間隔は、余白のまとまりにも出す
+      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); if (sec === '背景・形') main.append(onoffRow(sel, selected && !isMulti() ? selected : refEl));
+      if (sec === '余白') { const pg2 = parentGapRow(refEl); if (pg2) main.append(pg2); } }   // 並びの間隔は、余白のまとまりにも出す
       if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
       main.append(propRow(p));
       if (p.prop === 'color') main.append(markerBlock(sel, refEl, false));
@@ -2355,6 +2387,7 @@
       h('button', { class: scope === 'class' ? 'on' : '', disabled: !clsSel, onclick: () => { setScope('class'); renderAll(); updateBoxes(); } }, clsSel ? `同じ種類すべて（${n}個）` : '同じ種類すべて'))));
     main.append(mediaSeg());
     main.append(h('h4', { class: 'quick' }, `図形（${lab}）`), h('div', { class: 'hint', style: 'font-size:10px;word-break:break-all' }, psel));
+    main.append(onoffRow(psel, host, ps));
     const b = psBox(host, ps), cs = getComputedStyle(host, ps), spec = psSpec(host, ps);
     const hidden = cs.display === 'none';
     const row = (name, ...kids) => h('div', { class: 'ctl' }, h('div', { class: 'lab' }, name), h('div', { class: 'in shin' }, ...kids));
