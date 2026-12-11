@@ -1841,6 +1841,7 @@
         : scope === 'class' && clsSel && n > 1 ? h('div', { class: 'gnote selcode', title: clsSel }, `同じ見出し（${n}個）をまとめて変えています（「この要素だけ」で切り替え）`)
         : h('div', { class: 'selcode place', title: sel }, placeOf(selected))));
 
+    if (psOk() && !isMulti()) { renderPseudoPanel(sel); return; }
     const opts = h('div', { class: 'opts' });
     const segScope = h('div', { class: 'seg' },
       h('button', { class: scope === 'one' ? 'on' : '', onclick: () => { setScope('one'); renderAll(); updateBoxes(); } }, 'この要素だけ'),
@@ -2194,6 +2195,184 @@
     build();
     return wrap;
   }
+
+
+  // ---------- 図形（::before / ::after で描かれた矢印・飾り）を選んで、位置・大きさ・回転・表示を直す ----------
+  var selPs = null, selPsHost = null;   // 選んでいる飾りの種類（'::before' / '::after'）とその持ち主。var：起動途中の描き直しからも参照されるため
+  const PS_LAB = { '::before': '前の飾り', '::after': '後ろの飾り' };
+  const psOk = () => !!(selPs && selPsHost && selPsHost === selected && document.contains(selected));
+  const zIdx = el => { for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const z = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(z)) return z; } return 0; };
+  // 飾りに直接書かれている left/right/top/bottom/width/height（% や calc のまま）。図形を動かすとき、元の単位・向きを保つために使う
+  function psSpec(el, ps) {
+    const out = {};
+    const eachRule = list => { for (const r of list) {
+      if (r.cssRules && !r.selectorText) { try { if (!r.media || matchMedia(r.media.mediaText).matches) eachRule(r.cssRules); } catch {} continue; }
+      if (!r.selectorText || !r.style) continue;
+      for (const part of splitTop(r.selectorText)) {
+        const m = part.match(/^(.*?)::?(before|after)$/); if (!m || '::' + m[2] !== ps) continue;
+        let ok = false; try { ok = el.matches(m[1] || '*'); } catch {}
+        if (!ok) continue;
+        for (const k of ['left', 'right', 'top', 'bottom', 'width', 'height']) { const v = r.style.getPropertyValue(k); if (v) out[k] = v; }
+      }
+    } };
+    for (const sh of document.styleSheets) { if (sh.ownerNode && sh.ownerNode.id === '__dt-live') continue; try { eachRule(sh.cssRules); } catch {} }
+    return out;
+  }
+  // 飾り（position:absolute/fixed）の、画面上の四角（回転・移動を含む外枠）。l,t,w,h は回転前の位置と大きさ、cw/ch は基準になる入れ物の大きさ
+  function psBox(el, ps) {
+    const cs = getComputedStyle(el, ps);
+    if (cs.content === 'none' || cs.content === 'normal' || cs.display === 'none') return null;
+    if (cs.position !== 'absolute' && cs.position !== 'fixed') return null;
+    const w = parseFloat(cs.width), hh = parseFloat(cs.height);
+    if (!(w > 0 && hh > 0)) return null;
+    let ox, oy, cw, ch;
+    if (cs.position === 'fixed') { ox = 0; oy = 0; cw = innerWidth; ch = innerHeight; }
+    else {
+      let cb = el;
+      while (cb && cb !== document.documentElement && getComputedStyle(cb).position === 'static') cb = cb.parentElement;
+      if (!cb || cb === document.documentElement) { ox = -scrollX; oy = -scrollY; cw = document.documentElement.clientWidth; ch = innerHeight; }
+      else { const r = cb.getBoundingClientRect(); ox = r.left + cb.clientLeft; oy = r.top + cb.clientTop; cw = cb.clientWidth; ch = cb.clientHeight; }
+    }
+    const hr = el.getBoundingClientRect();
+    let l = parseFloat(cs.left), t = parseFloat(cs.top);
+    if (isNaN(l)) { const r = parseFloat(cs.right); l = isNaN(r) ? hr.left - ox : cw - r - w; }
+    if (isNaN(t)) { const b = parseFloat(cs.bottom); t = isNaN(b) ? hr.top - oy : ch - b - hh; }
+    l += parseFloat(cs.marginLeft) || 0; t += parseFloat(cs.marginTop) || 0;
+    const [tox, toy] = (cs.transformOrigin || '').split(' ').map(parseFloat).map(x => isNaN(x) ? 0 : x);
+    let m = null; const mm = cs.transform.match(/^matrix\(([^)]*)\)$/); if (mm) { const a = mm[1].split(',').map(parseFloat); m = { a: a[0], b: a[1], c: a[2], d: a[3], e: a[4], f: a[5] }; }
+    const ang = (parseFloat(cs.rotate) || 0) * Math.PI / 180;
+    const tr = (cs.translate || '').split(' ').map(parseFloat).map(x => isNaN(x) ? 0 : x);
+    const pts = [[0, 0], [w, 0], [w, hh], [0, hh]].map(([x, y]) => {
+      let px = x - tox, py = y - toy;
+      if (m) { const nx = m.a * px + m.c * py + m.e, ny = m.b * px + m.d * py + m.f; px = nx; py = ny; }
+      if (ang) { const nx = px * Math.cos(ang) - py * Math.sin(ang), ny = px * Math.sin(ang) + py * Math.cos(ang); px = nx; py = ny; }
+      return [ox + l + tox + px + (tr[0] || 0), oy + t + toy + py + (tr[1] || 0)];
+    });
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys), l, t, w, h: hh, cw, ch, cs };
+  }
+  const psIsShape = cs => (cs.backgroundImage && cs.backgroundImage !== 'none') || (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent');
+  // クリックした所にある図形（飾り）の候補。手前（z-index が大きい・後ろに書かれた）ほど前
+  function psCands(e, anyKind) {
+    const out = [];
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el === hostEl || hostEl.contains(el) || el.closest('.__dt-dropped') || SKIP_TAGS.test(el.tagName)) continue;
+      for (const ps of ['::before', '::after']) {
+        const cs = getComputedStyle(el, ps);
+        if (cs.content === 'none' || cs.content === 'normal' || cs.position === 'static' || cs.position === 'relative') continue;
+        if (!anyKind && !psIsShape(cs)) continue;
+        if (anyKind && !psIsShape(cs) && !(parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0)) continue;
+        const b = psBox(el, ps); if (!b) continue;
+        if (e.clientX >= b.left && e.clientX <= b.left + b.width && e.clientY >= b.top && e.clientY <= b.top + b.height) out.push({ el, ps, z: zIdx(el) });
+      }
+    }
+    return out.sort((a, b) => b.z - a.z || ((a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : -1));
+  }
+  // ふつうのクリック：図形のほうが手前に描かれていて、クリックした先がその持ち主の中の文字・画像でなければ、図形を選ぶ
+  function pickAtX(e) {
+    const base = pickAt(e);
+    const c = base && base.nodeType === 1 ? psCands(e, false).find(x => x.el !== base && !x.el.contains(base) && (x.z > zIdx(base) || (x.z === zIdx(base) && (base.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING)))) : null;
+    return c ? { el: c.el, ps: c.ps } : { el: base, ps: null };
+  }
+  // ⌘＋クリック：図形（飾り）も含めて、重なっているものを手前から順に1つずつ奥へ
+  function pickBehindX(e) {
+    const list = [...psCands(e, true).map(c => ({ el: c.el, ps: c.ps })), ...stackAt(e).map(el => ({ el, ps: null }))];
+    if (!list.length) return null;
+    const at = list.findIndex(i => i.el === selected && (i.ps || null) === (psOk() ? selPs : null));
+    const base = at >= 0 ? at : list.findIndex(i => !i.ps && i.el === pickAt(e));
+    return list[(base + 1) % list.length];
+  }
+  const psImgName = (el, ps) => { const m = (getComputedStyle(el, ps).backgroundImage || '').match(/url\(["']?([^"')]+)["']?\)/); return m ? decodeURIComponent(m[1].split('/').pop().split('?')[0]) : ''; };
+  const psDesc = (selector, ps, el) => { const img = psImgName(el, ps); return `${selector}（${PS_LAB[ps]}${img ? '：画像 ' + img : ''}）`; };
+  // 位置を書く（元が right／bottom で書かれていればそちら、% で書かれていれば % のまま）
+  function psPosWrite(axis, px, b, spec, psel) {
+    const horiz = axis === 'x', size = horiz ? b.w : b.h, box = horiz ? b.cw : b.ch;
+    const near = horiz ? 'left' : 'top', far = horiz ? 'right' : 'bottom';
+    const useFar = spec[near] == null && spec[far] != null;
+    const unitFrom = useFar ? spec[far] : spec[near];
+    const val = useFar ? box - px - size : px;
+    setProp(useFar ? far : near, /%$/.test(unitFrom || '') ? (Math.round(val / box * 10000) / 100) + '%' : Math.round(val * 10) / 10 + 'px', psel);
+  }
+  function psNudge(dx, dy) {
+    const b = psBox(selected, selPs); if (!b) return;
+    const psel = pseudoSel(currentSelector(), selPs), spec = psSpec(selected, selPs);
+    if (dx) psPosWrite('x', b.l + dx, b, spec, psel);
+    if (dy) psPosWrite('y', b.t + dy, b, spec, psel);
+    updateBoxes();
+  }
+  function renderPseudoPanel(baseSel) {
+    const host = selected, ps = selPs, lab = PS_LAB[ps], psel = pseudoSel(baseSel, ps);
+    ctlEl = host; ctlSel = psel;
+    const clsSel = classSelector(host), n = clsSel ? count(clsSel) : 0;
+    main.append(h('div', { class: 'opts' }, h('div', { class: 'seg' },
+      h('button', { class: scope === 'one' ? 'on' : '', onclick: () => { setScope('one'); renderAll(); updateBoxes(); } }, 'この1つだけ'),
+      h('button', { class: scope === 'class' ? 'on' : '', disabled: !clsSel, onclick: () => { setScope('class'); renderAll(); updateBoxes(); } }, clsSel ? `同じ種類すべて（${n}個）` : '同じ種類すべて'))));
+    main.append(mediaSeg());
+    main.append(h('h4', { class: 'quick' }, `図形（${lab}）`), h('div', { class: 'hint', style: 'font-size:10px;word-break:break-all' }, psel));
+    const b = psBox(host, ps), cs = getComputedStyle(host, ps), spec = psSpec(host, ps);
+    const hidden = cs.display === 'none';
+    const row = (name, ...kids) => h('div', { class: 'ctl' }, h('div', { class: 'lab' }, name), h('div', { class: 'in shin' }, ...kids));
+    const numIn = (label, val, min, max, step, onInput) => {
+      const i = h('input', { type: 'number', min, max, step, value: val });
+      i.addEventListener('input', () => { const v = parseFloat(i.value); if (isNaN(v)) return; onInput(Math.max(min, Math.min(max, v))); updateBoxes(); });
+      return h('label', { class: 'shn' }, label, i);
+    };
+    main.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '表示'), h('div', { class: 'in' },
+      h('button', { class: 'btn', onclick: () => { setProp('display', hidden ? '' : 'none', psel); renderAll(); updateBoxes(); } }, hidden ? '表示する' : '隠す'))));
+    if (!b) { main.append(h('div', { class: 'hint' }, hidden ? '隠しています。「表示する」で戻せます。' : 'この飾りは position:absolute ではないため、位置・大きさの調整は出せません。')); }
+    else {
+      const farX = spec.left == null && spec.right != null, farY = spec.top == null && spec.bottom != null;
+      main.append(row('位置', numIn(farX ? '右' : '左', Math.round((farX ? b.cw - b.l - b.w : b.l) * 10) / 10, -3000, 3000, 1, v => psPosWrite('x', farX ? b.cw - v - b.w : v, b, spec, psel)),
+        numIn(farY ? '下' : '上', Math.round((farY ? b.ch - b.t - b.h : b.t) * 10) / 10, -3000, 3000, 1, v => psPosWrite('y', farY ? b.ch - v - b.h : v, b, spec, psel))));
+      let keep = true; const ratio = b.h / b.w;
+      const wIn = numIn('幅', Math.round(b.w), 4, 3000, 1, v => { setProp('width', v + 'px', psel); if (keep) { setProp('height', Math.round(v * ratio) + 'px', psel); hIn.querySelector('input').value = Math.round(v * ratio); } });
+      const hIn = numIn('高さ', Math.round(b.h), 4, 3000, 1, v => { setProp('height', v + 'px', psel); if (keep) { setProp('width', Math.round(v / ratio) + 'px', psel); wIn.querySelector('input').value = Math.round(v / ratio); } });
+      const ck = h('input', { type: 'checkbox' }); ck.checked = true; ck.addEventListener('change', () => { keep = ck.checked; });
+      main.append(row('大きさ', wIn, hIn, h('label', { class: 'shn' }, ck, '比率固定')));
+    }
+    const ang = parseFloat(cs.rotate) || 0;
+    main.append(row('回転', numIn('度', Math.round(ang * 10) / 10, -360, 360, 1, v => setProp('rotate', v + 'deg', psel))));
+    const op = h('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round(parseFloat(cs.opacity) * 100) });
+    const opv = h('span', { class: 'shv' }, op.value + '%');
+    op.addEventListener('input', () => { opv.textContent = op.value + '%'; setProp('opacity', String(op.value / 100), psel); });
+    main.append(row('透明度', op, opv));
+    main.append(row('重なり順', numIn('z-index', parseInt(cs.zIndex, 10) || 0, -100, 1000, 1, v => setProp('z-index', String(v), psel))));
+    const im = (cs.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/) || [])[1];
+    if (im) {
+      const u = h('input', { type: 'text', value: im.replace(location.origin, ''), style: 'width:100%' });
+      u.addEventListener('change', () => { if (u.value.trim()) { setProp('background-image', `url("${u.value.trim()}")`, psel); updateBoxes(); } });
+      main.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '画像（差し替え）', h('small', {}, 'background-image')), h('div', { class: 'in' }, u)));
+    }
+    if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent')
+      main.append(colorRow('背景色', 'background-color', toHex(cs.backgroundColor), v => setProp('background-color', v, psel), 'psbg'));
+    if (hasBorder(cs)) main.append(colorRow('枠線の色', 'border-color', toHex(cs.getPropertyValue(`border-${borderSide(cs)}-color`)), v => setProp('border-color', v, psel), 'psbd'));
+    for (const k of Object.keys(shadowTwins)) delete shadowTwins[k];
+    main.append(shadowRow({ key: 'pss', el: host, label: '影', prop: 'box-shadow', ps, psel }));
+    main.append(h('div', { class: 'hint', style: 'font-size:10px' }, '図形のまわりをドラッグ・矢印キーで動かせます（Shift＝10px）。もとの書き方が % なら % のまま動かします。'));
+  }
+  let psDrag = null;
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || !psOk() || tab !== 'element' || collapsed || editing || inPanel(e) || groupAdding || rangeMode || textMode) return;
+    const b = psBox(selected, selPs);
+    if (!b || !(e.clientX >= b.left && e.clientX <= b.left + b.width && e.clientY >= b.top && e.clientY <= b.top + b.height)) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    psDrag = { mx: e.clientX, my: e.clientY, b, spec: psSpec(selected, selPs), psel: pseudoSel(currentSelector(), selPs), moved: false };
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!psDrag) return;
+    const dx = e.clientX - psDrag.mx, dy = e.clientY - psDrag.my;
+    if (!psDrag.moved && Math.hypot(dx, dy) < 4) return;
+    psDrag.moved = true; e.preventDefault(); e.stopPropagation();
+    const lock = e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : '';
+    if (lock !== 'y' && Math.abs(dx) >= 0.5) psPosWrite('x', psDrag.b.l + dx, psDrag.b, psDrag.spec, psDrag.psel);
+    if (lock !== 'x' && Math.abs(dy) >= 0.5) psPosWrite('y', psDrag.b.t + dy, psDrag.b, psDrag.spec, psDrag.psel);
+    updateBoxes();
+  }, true);
+  document.addEventListener('mouseup', () => {
+    if (!psDrag) return;
+    if (psDrag.moved) { suppressClick = true; renderAll(); }
+    psDrag = null; updateBoxes();
+  }, true);
 
   // ---------- 影（box-shadow・文字の影 text-shadow）：1つ目の影を、ずれ・ぼかし・広がり・色・濃さ・内側で調整。2つ目以降の影はそのまま残す ----------
   const shadowTwins = {};   // 「よく使う」と下のまとまりに同じ行が出るので、片方を変えたらもう片方も読み直す
@@ -2730,12 +2909,14 @@
     const head = t ? (t.length > 3 ? t.slice(0, 3) + '…' : t) : kindOf(el);
     return `【${head}${sameKind ? '（同じ種類すべて）' : ''}】`;
   }
-  function addChatRef(el, sameKind, focus = !pickingForChat) {
-    const selector = sameKind && classSelector(el) ? classSelector(el) : uniqueSelector(el);
+  function addChatRef(el, sameKind, focus = !pickingForChat, ps = null) {
+    if (ps) sameKind = scope === 'class';
+    let selector = sameKind && classSelector(el) ? classSelector(el) : uniqueSelector(el);
+    if (ps) selector = pseudoSel(selector, ps);
     if (chatRefs.some(r => r.selector === selector)) return;   // 同じ要素は重ねて入れない
     const n = ++refSeq;
     const mark = tokenFor(el, sameKind && !!classSelector(el));
-    const ref = { n, selector, mark, desc: describe(el) + (sameKind && classSelector(el) ? `（同じ種類すべて ${count(selector)}個）` : ''), el };
+    const ref = { n, selector, mark, desc: ps ? psDesc(selector, ps, el) : describe(el) + (sameKind && classSelector(el) ? `（同じ種類すべて ${count(selector)}個）` : ''), el };
     chatRefs.push(ref);
     // 入れる先：最後にカーソルがあった欄（画面が作り直されていたら、開いているスレッドの欄 → 下の指示欄）
     const target = (chatTa && chatTa.isConnected) ? chatTa : ((tab === 'requests' && openReq && $('main textarea')) || $('.asktext'));
@@ -3021,6 +3202,13 @@
   }
   function reqList(items) {
     if (!items.length) { main.append(h('p', { class: 'hint' }, 'まだ依頼はありません。')); return; }
+    // 完了していて「新着」が付いているものを、まとめて既読にする
+    const doneUnread = items.filter(q => q.status === 'done' && isUnread(q));
+    if (doneUnread.length) main.append(h('div', { style: 'margin:4px 0 8px;display:flex' }, h('button', { class: 'btn', title: '完了した依頼の「新着」の印を、まとめて消します', onclick: () => {
+      for (const q of doneUnread) seen[q.id] = aiCount(q);
+      localStorage.setItem(LS + 'seen', JSON.stringify(seen)); updateReqBadge(); renderAll();
+      setStatus(`完了した ${doneUnread.length}件 を既読にしました。`, 'ok');
+    } }, `完了したものをすべて既読にする（${doneUnread.length}件）`)));
     const order = { question: 0, doing: 1, ack: 1, wait: 2, open: 2, done: 3 };
     const list = [...items].sort((x, y) => (order[viewStatus(x)] ?? 2) - (order[viewStatus(y)] ?? 2) || String(y.updatedAt || y.at).localeCompare(String(x.updatedAt || x.at)));
     for (const q of list) {
@@ -3239,6 +3427,14 @@
     drawRefBoxes();
     drawMultiBoxes();
     if (!selected || !document.contains(selected) || collapsed || tab === 'group' || isMulti()) { selBox.style.display = mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; bandEls.forEach(n => { if (!n.classList.contains('on')) n.style.display = 'none'; }); return; }
+    if (psOk()) {   // 図形（飾り）を選んでいるときは、飾りの四角だけに枠を出す
+      const b = psBox(selected, selPs);
+      mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; bandEls.forEach(n => { if (!n.classList.contains('on')) n.style.display = 'none'; });
+      if (!b) { selBox.style.display = 'none'; return; }
+      Object.assign(selBox.style, { display: 'block', left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
+      selBox.querySelector('.tag').textContent = `図形（${PS_LAB[selPs]}）${psImgName(selected, selPs)}`;
+      return;
+    }
     place(selected, selBox);
     placeHandles();
     placeBands();
@@ -4199,7 +4395,7 @@
     if (els.length) { if (els.length === 1) addChatRef(els[0], false, wasComposing); else addChatRefMany(els, wasComposing); }
   }, true);
   const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
-  const canDrag = e => !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
+  const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
@@ -4273,24 +4469,32 @@
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
     const behind = e.metaKey || e.ctrlKey;
-    const el = behind ? pickBehind(e) : pickAt(e);
+    const item = behind ? pickBehindX(e) : pickAtX(e);
+    const el = item && item.el;
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
-    if (isMulti() && !behind && pickAlignKey(e)) return;
+    if (isMulti() && !behind && !item.ps && pickAlignKey(e)) return;
     beforeClick = selected;
     beforeMulti = isMulti() ? multiSel.slice() : [];
-    if (el !== selected) pushSel();
+    if (el !== selected || (item.ps || null) !== (psOk() ? selPs : null)) pushSel();
     selected = el; scope = defaultScope(el); childTrail = []; multiSel = [];
+    selPs = item.ps || null; selPsHost = item.ps ? el : null;
+    if (selPs) scope = classSelector(el) && count(classSelector(el)) > 1 ? 'class' : 'one';   // 飾りの CSS は同じクラスの全部に当たっていることが多いので、初期値は「同じ種類すべて」
     pvView = null; media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
     // 選んでも選択モードは続ける（続けて別の要素を選び直せる）。終えるのは「選択モード」ボタン／V／何も選んでいないときの Esc
     hoverBox.style.display = 'none';
     tab = openReq && tab === 'requests' ? tab : 'element';
     const wasComposing = composing();
     renderAll(); updateBoxes();
-    addChatRef(el, false, wasComposing);
-    if (behind) setStatus(`後ろの要素を選びました（⌘＋クリックでさらに奥へ）：${describe(el)}`, 'ok');
+    addChatRef(el, false, wasComposing, selPs);
+    if (behind) setStatus(`後ろの要素を選びました（⌘＋クリックでさらに奥へ）：${selPs ? describe(el) + 'の' + PS_LAB[selPs] : describe(el)}`, 'ok');
   }, true);
   document.addEventListener('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
+    if (psOk() && tab === 'element' && !collapsed && !groupAdding) {   // 図形（飾り）を選んでいる間は、矢印キーでその図形を動かす
+      const a = shadow.activeElement, inF = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (d && !inF && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); const k = e.shiftKey ? 10 : 1; psNudge(d[0] * k, d[1] * k); return; }
+    }
     // 要素タブで要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
     if (tab === 'element' && selected && ctlSel && !collapsed && !groupAdding) {
       const a = shadow.activeElement;
