@@ -1705,11 +1705,54 @@
   const borderSide = cs => ['top', 'right', 'bottom', 'left'].find(sd => parseFloat(cs.getPropertyValue(`border-${sd}-width`)) > 0 && cs.getPropertyValue(`border-${sd}-style`) !== 'none') || 'top';
   const hasBorder = cs => ['top', 'right', 'bottom', 'left'].some(sd => parseFloat(cs.getPropertyValue(`border-${sd}-width`)) > 0 && cs.getPropertyValue(`border-${sd}-style`) !== 'none' && !/rgba\([^)]*,\s*0\)$/.test(cs.getPropertyValue(`border-${sd}-color`)));
   // 選んだ要素が flex／grid で並んだものの1つなら、その並び（親）の gap を変える欄。四角どうしのすき間はこの親の値で決まる
+
+  // 並びの間隔（flex/grid ではなく、ふつうに縦に積んだ四角どうし）：兄弟どうしの border box の間を測り、あとの兄弟の margin-top に書く
+  const gapTwins = [];
+  function marginGapRow(refEl) {
+    let container = refEl.parentElement, base = refEl;
+    // 入れ物（ol/ul/div）そのものを選んでいるときは、その中の同じ種類の子を見本にする
+    const kids = el => [...el.children].filter(c => !SKIP_TAGS.test(c.tagName) && c !== hostEl);
+    if (kids(refEl).length >= 2 && kids(refEl).every(c => c.tagName === kids(refEl)[0].tagName) && !/flex|grid/.test(gcs(refEl).display)) { container = refEl; base = kids(refEl)[0]; }
+    if (!container || container === document.body || hostEl.contains(container)) return null;
+    const cls = classSelector(base);
+    let sibSel;
+    try { sibSel = cls && container.querySelectorAll(':scope > ' + cls).length >= 2 ? cls : uniqueSelector(container) + ' > ' + base.tagName.toLowerCase(); } catch { return null; }
+    let list = []; try { list = [...document.querySelectorAll(sibSel)].filter(x => x.parentElement === container); } catch { return null; }
+    list = list.filter(x => gcs(x).display !== 'none' && !/^inline$/.test(gcs(x).display) && !/absolute|fixed/.test(gcs(x).position));
+    if (list.length < 2) return null;
+    // 窓（スマホ・iPad）で選んだ対象なら、窓の中の兄弟で測る
+    let mlist = list;
+    if (pvView && pvOpen && media === pvView.cls && pvView.v.col && pvView.el.isConnected) {
+      try { mlist = [...pvView.el.ownerDocument.querySelectorAll(sibSel)].filter(x => x.parentElement && x.parentElement.children.length >= 2).filter(x => getComputedStyle(x).display !== 'none'); } catch {}
+      if (mlist.length < 2) mlist = list;
+    }
+    const gaps = []; for (let i = 1; i < mlist.length; i++) gaps.push(mlist[i].getBoundingClientRect().top - mlist[i - 1].getBoundingClientRect().bottom);
+    const v = Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length * 10) / 10;
+    const adj = `${sibSel} + ${sibSel}`, notLast = `${sibSel}:not(:last-child)`;
+    const own = ruleFor(media, adj)['margin-top'];
+    const row = h('div', { class: 'ctl' + (own != null ? ' changed' : '') });
+    const input = lengthInput((own != null ? own : v + 'px'), val => {
+      if (val === '') { setProp('margin-top', '', adj); setProp('margin-bottom', '', notLast); row.classList.remove('changed'); }
+      else {
+        setProp('margin-top', val, adj);
+        if (mlist.some(x => parseFloat(getComputedStyle(x).marginBottom) > 0)) setProp('margin-bottom', '0px', notLast);   // 間隔を前の兄弟の margin-bottom で作っていたら、そちらは 0 にして、ここで決めた値だけが効くように
+        row.classList.add('changed');
+      }
+      for (const t of gapTwins) if (t.input !== input) t.input.setValue(val);
+      updateBoxes();
+    }, { max: 200 });
+    const reset = h('button', { class: 'reset', title: 'この調整を消す', onclick: () => { setProp('margin-top', '', adj); setProp('margin-bottom', '', notLast); renderAll(); } }, '×');
+    row.append(h('div', { class: 'lab', title: `縦に並んだ四角どうしのすき間（${adj} の margin-top）` }, '並びの間隔（四角どうし）', h('small', {}, 'margin-top・兄弟')), h('div', { class: 'in' }, input, reset));
+    gapTwins.push({ input });
+    return row;
+  }
   function parentGapRow(refEl) {
+    if (refEl && !/flex|grid/.test(gcs(refEl).display) && [...refEl.children].filter(c => !SKIP_TAGS.test(c.tagName)).length >= 2) { const r = marginGapRow(refEl); if (r) return r; }
     const parent = refEl && refEl.parentElement;
     if (!parent || parent === document.body || hostEl.contains(parent)) return null;
     const pcs = gcs(parent);
-    if (!/flex|grid/.test(pcs.display) || parent.children.length < 2) return null;
+    if (!/flex|grid/.test(pcs.display)) return marginGapRow(refEl);   // flex/grid でない入れ物は、並んだ兄弟の margin で間隔を作っている
+    if (parent.children.length < 2) return null;
     let psel; try { psel = uniqueSelector(parent); } catch { return null; }
     const own = ruleFor(media, psel).gap;
     const v = own != null ? own : (pcs.rowGap !== 'normal' ? pcs.rowGap : pcs.columnGap);
@@ -1950,6 +1993,7 @@
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
     if (hasBorder(selected && !isMulti() ? gcs(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
+    gapTwins.length = 0;
     { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
     main.append(bgExtras(sel, refEl, true));
     main.append(markerBlock(sel, refEl, true));
@@ -1964,7 +2008,7 @@
     for (const p of PROPS) {
       if (noText && p.sec === '文字') continue;
       if (p.when && !p.when(cs, refEl)) continue;
-      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
+      if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); if (sec === '余白') { const pg2 = parentGapRow(refEl); if (pg2) main.append(pg2); } }   // 並びの間隔は、余白のまとまりにも出す
       if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
       main.append(propRow(p));
       if (p.prop === 'color') main.append(markerBlock(sel, refEl, false));
@@ -3016,6 +3060,16 @@
   }
   // 指示を送るとき、その要素（グループ）の「パネルで変えたけれど未保存の値」を添える（AI からは保存した値しか見えないため）
   // この対象に関係する未保存の調整のセレクタ：対象そのもの・その ::before/::after・グループの各メンバー（とその飾り）・この選択で書いた CSS 変数（--x）の書き込み先
+  // 並びの間隔の書き込み（`S + S` の margin-top／`S:not(:last-child)` の margin-bottom）。S が対象と同じ種類、または対象が S の入れ物のとき
+  function spacingOf(key, parts) {
+    const m = key.match(/^(.+) \+ \1$/) || key.match(/^(.+):not\(:last-child\)$/);
+    if (!m) return null;
+    const S = m[1];
+    if (parts.includes(S)) return S;
+    try { if (parts.some(p => document.querySelector(p)?.matches(S))) return S; } catch {}   // 対象（:nth-of-type などで絞ったもの）が S の兄弟の1つ
+    try { const par = document.querySelector(S)?.parentElement; if (par && parts.some(p => par.matches(p))) return S; } catch {}
+    return null;
+  }
   function relatedKeys(sel) {
     const parts = splitTop(sel).map(x => x.trim());
     const before = JSON.parse(savedRules);
@@ -3024,6 +3078,7 @@
       for (const [key, r] of Object.entries(rules[m] || {})) {
         const ks = splitTop(key).map(x => x.trim());
         if (key === sel || ks.some(k => parts.some(p => k === p || k === p + '::before' || k === p + '::after'))) out.add(key);
+        else if (spacingOf(key, parts)) out.add(key);
         else if (Object.keys(r).some(k => k.startsWith('--') && r[k] !== ((before[m] || {})[key] || {})[k])) out.add(key);
       }
     }
@@ -3036,7 +3091,7 @@
     const before = JSON.parse(savedRules);
     const parts = [];
     for (const key of relatedKeys(sel)) {
-      const tag = /::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : key === sel ? '' : `${key} に `;   // 対象そのものが飾り（…::after）のときも、飾りの値だと分かるように
+      const tag = spacingOf(key, splitTop(sel).map(x => x.trim())) ? '（並びの間隔）' : /::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : key === sel ? '' : `${key} に `;   // 対象そのものが飾り（…::after）のときも、飾りの値だと分かるように
       for (const m of ['all', 'pc', 'sp']) {
         const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
         for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
