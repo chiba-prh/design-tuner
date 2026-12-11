@@ -740,6 +740,7 @@
     .dph{position:fixed;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid #1f6feb;border-radius:2px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);cursor:nwse-resize;touch-action:none}
     .dph em{position:absolute;right:0;top:16px;background:#1f6feb;color:#fff;font:normal 11px/1.6 system-ui,sans-serif;padding:0 6px;border-radius:4px;white-space:nowrap;display:none}
     .dph.on em{display:block}
+    .shin{flex-wrap:wrap;gap:4px}.shn{display:inline-flex;align-items:center;gap:3px;font-size:11px}.shn input{width:52px}.shv{font-size:11px;min-width:34px}
     .tbar{position:fixed;pointer-events:auto;display:none;gap:6px;align-items:center;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:4px 8px;box-shadow:0 2px 8px rgba(0,0,0,.2);font:12px system-ui,sans-serif;color:#24292f;z-index:5}
     .tbar input[type=number]{width:54px}.tbar input[type=color]{width:26px;height:22px;padding:0;border:0;background:none}.tbar button.on{background:#1f6feb;color:#fff}
     .guide{position:fixed;pointer-events:none;display:none;background:#f0379a;z-index:3}
@@ -1933,7 +1934,8 @@
     if (hasBorder(selected && !isMulti() ? getComputedStyle(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
     { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
-    main.append(bgExtras(sel, refEl, true));   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
+    main.append(bgExtras(sel, refEl, true));
+    main.append(shadowBlock(sel, refEl, true));   // 影が見えているときは、よく使うにも出す   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
     main.append(rotateControl(sel));
@@ -1947,7 +1949,7 @@
       if (p.sec !== sec) { sec = p.sec; main.append(h('h4', {}, sec)); }
       if (p.type === 'box') { main.append(boxControl(p, sel)); continue; }
       main.append(propRow(p));
-      if (p.prop === 'background-color') main.append(bgExtras(sel, refEl, false));
+      if (p.prop === 'background-color') { main.append(bgExtras(sel, refEl, false)); main.append(shadowBlock(sel, refEl, false)); }
     }
     main.append(h('div', { class: 'autobox' }));
     renderAutoBox(sel);
@@ -2078,6 +2080,89 @@
     if (hasColor && cols.length && cols.every(opaque))
       box.prepend(h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' }, 'グラデーションが上に重なっているので、下の「背景のグラデーションの色」で変えてください'));
     else if (hasColor && /url\(/.test(bg)) box.prepend(h('div', { class: 'hint', style: 'font-size:10px;margin:0 0 4px' }, '背景の画像が上に重なっているので、背景色は透けている所だけに見えます'));
+    return box;
+  }
+
+
+  // ---------- 影（box-shadow・文字の影 text-shadow）：1つ目の影を、ずれ・ぼかし・広がり・色・濃さ・内側で調整。2つ目以降の影はそのまま残す ----------
+  const shadowTwins = {};   // 「よく使う」と下のまとまりに同じ行が出るので、片方を変えたらもう片方も読み直す
+  function parseShadow(str, text) {
+    if (!str || str === 'none') return { list: [], first: null };
+    const list = splitTop(str);
+    let t = list[0], color = '';
+    t = t.replace(/(rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-f]{3,8}\b|color-mix\((?:[^()]|\([^)]*\))*\))/i, m => { color = m; return ''; });
+    const inset = /\binset\b/.test(t); t = t.replace(/\binset\b/, '');
+    const n = (t.match(/-?[\d.]+(?=px)/g) || []).map(parseFloat);
+    const am = color.match(/rgba?\(\s*[\d.]+[,\s]+[\d.]+[,\s]+[\d.]+[,\s/]+([\d.]+)\s*\)/);
+    return { list, first: { x: n[0] || 0, y: n[1] || 0, blur: n[2] || 0, spread: text ? 0 : (n[3] || 0), inset, hex: toHex(color || '#000'), alpha: am ? Math.round(parseFloat(am[1]) * 100) : 100, raw: color } };
+  }
+  function shadowRow(o) {
+    const wrap = h('div', { class: 'shadowbox' });
+    const self = { refresh: () => build() };
+    (shadowTwins[o.key] = shadowTwins[o.key] || []).push(self);
+    const sync = () => { for (const t of shadowTwins[o.key]) if (t !== self && t.refresh) t.refresh(); };
+    function build() {
+      wrap.replaceChildren();
+      const cs = o.ps ? getComputedStyle(o.el, o.ps) : getComputedStyle(o.el);
+      const { list, first } = parseShadow(cs.getPropertyValue(o.prop), o.text);
+      const rest = list.slice(1);
+      const head = h('div', { class: 'lab' }, o.label, h('small', {}, o.prop));
+      if (!first) {
+        wrap.append(h('div', { class: 'ctl' }, head, h('div', { class: 'in' }, h('button', { class: 'btn', onclick: () => {
+          setProp(o.prop, o.text ? '1px 2px 4px rgba(0, 0, 0, 0.3)' : '0px 6px 18px rgba(0, 0, 0, 0.16)', o.psel); build(); sync(); } }, o.text ? '文字の影をつける' : '影をつける'))));
+        return;
+      }
+      const st = { ...first };
+      const write = () => {
+        const col = st.rawVar ? (st.alpha < 100 ? `color-mix(in srgb, ${st.rawVar} ${st.alpha}%, transparent)` : st.rawVar) : (() => { const r = parseInt(st.hex.slice(1, 3), 16), g = parseInt(st.hex.slice(3, 5), 16), b = parseInt(st.hex.slice(5, 7), 16); return st.alpha < 100 ? `rgba(${r}, ${g}, ${b}, ${st.alpha / 100})` : `rgb(${r}, ${g}, ${b})`; })();
+        const one = [st.inset && !o.text ? 'inset' : '', `${st.x}px`, `${st.y}px`, `${st.blur}px`, o.text ? '' : `${st.spread}px`, col].filter(Boolean).join(' ');
+        setProp(o.prop, [one, ...rest].join(', '), o.psel);
+        sync();
+      };
+      const num = (lab, k, min, max) => {
+        const i = h('input', { type: 'number', min, max, step: 1, value: st[k] });
+        i.addEventListener('input', () => { const v = parseFloat(i.value); if (isNaN(v)) return; st[k] = Math.max(min, Math.min(max, v)); write(); });
+        return h('label', { class: 'shn' }, lab, i);
+      };
+      const x = [num('横', 'x', -100, 100), num('縦', 'y', -100, 100), num('ぼかし', 'blur', 0, 200)];
+      if (!o.text) x.push(num('広がり', 'spread', -50, 100));
+      const colIn = colorInput(st.hex, v => {
+        if (/^var\(/.test(v)) { st.rawVar = v; st.hex = toHex(resolveVar(v)); } else { st.rawVar = null; st.hex = toHex(v); }
+        write();
+      });
+      const slider = h('input', { type: 'range', min: 0, max: 100, step: 1, value: st.alpha, title: '影の濃さ（0＝見えない〜100＝まっ黒／まっ色）' });
+      const out = h('span', { class: 'shv' }, st.alpha + '%');
+      slider.addEventListener('input', () => { st.alpha = +slider.value; out.textContent = st.alpha + '%'; write(); });
+      const rm = h('button', { class: 'btn', title: 'この影を消す（2つ目以降の影は残ります）', onclick: () => { setProp(o.prop, rest.length ? rest.join(', ') : 'none', o.psel); build(); sync(); } }, '×');
+      wrap.append(h('div', { class: 'ctl' }, head, h('div', { class: 'in shin' }, ...x, rm)),
+        h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '影の色・濃さ'), h('div', { class: 'in' }, colIn, tokenSelect('color', v => { colIn.setValue(v); if (/^var\(/.test(v)) { st.rawVar = v; st.hex = toHex(resolveVar(v)); } else { st.rawVar = null; st.hex = toHex(v); } write(); }), slider, out)));
+      if (!o.text) {
+        const ck = h('input', { type: 'checkbox' }); ck.checked = st.inset;
+        ck.addEventListener('change', () => { st.inset = ck.checked; write(); });
+        wrap.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, '内側の影'), h('div', { class: 'in' }, h('label', {}, ck, ' 内側にする'))));
+      }
+      if (rest.length) wrap.append(h('div', { class: 'hint', style: 'font-size:10px' }, `ほかに ${rest.length} 個の影があります（そのまま残します）`));
+    }
+    build();
+    return wrap;
+  }
+  function shadowBlock(sel, el, quick) {
+    const box = h('div', {});
+    if (!el || isMulti()) return box;
+    if (selected && document.contains(selected) && selected !== el) el = selected;
+    if (quick) for (const k of Object.keys(shadowTwins)) delete shadowTwins[k];
+    const has = (cs, prop) => { const v = cs.getPropertyValue(prop); return v && v !== 'none'; };
+    const cs0 = getComputedStyle(el);
+    const ownText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    const add = o => { if (quick && !has(o.ps ? getComputedStyle(el, o.ps) : cs0, o.prop)) return; box.append(shadowRow({ el, ...o })); };
+    add({ key: 'bs', label: '影', prop: 'box-shadow', ps: '', psel: sel });
+    for (const [ps, lab] of [['::before', '前の飾り'], ['::after', '後ろの飾り']]) {
+      const pc = getComputedStyle(el, ps);
+      if (pc.content === 'none' || pc.content === 'normal' || pc.display === 'none') continue;
+      add({ key: 'bs' + ps, label: `影（${lab}）`, prop: 'box-shadow', ps, psel: pseudoSel(sel, ps) });
+    }
+    if (ownText || has(cs0, 'text-shadow')) add({ key: 'ts', label: '文字の影', prop: 'text-shadow', ps: '', psel: sel, text: true });
+    if (quick && box.children.length) box.prepend(h('h4', { class: 'quick' }, '影'));
     return box;
   }
 
