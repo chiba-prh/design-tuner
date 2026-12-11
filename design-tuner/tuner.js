@@ -1689,6 +1689,21 @@
   // 枠線が見えている辺（太さがあって none でない最初の辺。なければ上）
   const borderSide = cs => ['top', 'right', 'bottom', 'left'].find(sd => parseFloat(cs.getPropertyValue(`border-${sd}-width`)) > 0 && cs.getPropertyValue(`border-${sd}-style`) !== 'none') || 'top';
   const hasBorder = cs => ['top', 'right', 'bottom', 'left'].some(sd => parseFloat(cs.getPropertyValue(`border-${sd}-width`)) > 0 && cs.getPropertyValue(`border-${sd}-style`) !== 'none' && !/rgba\([^)]*,\s*0\)$/.test(cs.getPropertyValue(`border-${sd}-color`)));
+  // 選んだ要素が flex／grid で並んだものの1つなら、その並び（親）の gap を変える欄。四角どうしのすき間はこの親の値で決まる
+  function parentGapRow(refEl) {
+    const parent = refEl && refEl.parentElement;
+    if (!parent || parent === document.body || hostEl.contains(parent)) return null;
+    const pcs = getComputedStyle(parent);
+    if (!/flex|grid/.test(pcs.display) || parent.children.length < 2) return null;
+    let psel; try { psel = uniqueSelector(parent); } catch { return null; }
+    const own = ruleFor(media, psel).gap;
+    const v = own != null ? own : (pcs.rowGap !== 'normal' ? pcs.rowGap : pcs.columnGap);
+    const row = h('div', { class: 'ctl' + (own != null ? ' changed' : '') });
+    const input = lengthInput(v, val => { setProp('gap', val, psel); row.classList.toggle('changed', val !== ''); }, { max: 200 });
+    const reset = h('button', { class: 'reset', title: 'この調整を消す', onclick: () => { setProp('gap', '', psel); renderAll(); } }, '×');
+    row.append(h('div', { class: 'lab', title: '並んでいる四角どうしのすき間（この要素の入れ物の gap）' }, '並びの間隔（四角どうし）', h('small', {}, 'gap・親')), h('div', { class: 'in' }, input), reset);
+    return row;
+  }
   function getVal(prop, sel) {
     const own = ruleFor(media, sel)[prop];
     if (own != null) return { v: own, set: true };
@@ -1916,6 +1931,8 @@
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
     if (hasBorder(selected && !isMulti() ? getComputedStyle(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
+    if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
+    { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
     main.append(bgExtras(sel, refEl, true));   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
