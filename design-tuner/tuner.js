@@ -485,6 +485,8 @@
     .rangebox{position:fixed;display:none;pointer-events:none;border:1.5px dashed #1f6feb;background:rgba(31,111,235,.08)}
     .mboxes{position:fixed;inset:0;pointer-events:none}
     .mbox{position:fixed;outline:2px solid #1f6feb;background:rgba(31,111,235,.06)}
+    .mbox.mkey{outline:3px solid #e5484d;background:rgba(229,72,77,.08)}.mbox.mkey b{position:absolute;right:-3px;bottom:-20px;background:#e5484d;color:#fff;font:700 11px/18px sans-serif;padding:0 6px;border-radius:0 0 4px 4px}
+    .alignbtns{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:4px 0}.alignbtns .btn{padding:4px 2px;font-size:11px}
     .mbox span{position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .tool .inspect+.inspect{margin-left:-2px}
     .inspect:disabled{opacity:.4;cursor:default}
@@ -1119,6 +1121,91 @@
     renderAll(); updateBoxes();
   }
   // 範囲で選んだ要素をグループにまとめる（ボタンと ⌘G / Ctrl+G で共通）
+  // ---------- 整列（イラレのように、基準をそろえて揃える。範囲で選んだ複数の要素） ----------
+  let alignKey = null, alignBase = 'sel';   // 基準の要素・基準の種類（sel = 選択範囲 / key = 基準の要素 / parent = 親要素）
+  const alignKeyEl = () => (multiSel.includes(alignKey) && document.contains(alignKey) ? alignKey : multiSel.find(e => document.contains(e)));
+  const contentBox = el => {
+    const r = boxRect(el), cs = getComputedStyle(el), f = k => parseFloat(cs[k]) || 0;
+    return { l: r.left + f('borderLeftWidth') + f('paddingLeft'), r: r.right - f('borderRightWidth') - f('paddingRight'), t: r.top + f('borderTopWidth') + f('paddingTop'), b: r.bottom - f('borderBottomWidth') - f('paddingBottom') };
+  };
+  function alignDo(op) {
+    const els = multiSel.filter(e => document.contains(e));
+    if (els.length < 2) return;
+    const rs = new Map(els.map(e => { const r = boxRect(e); return [e, { l: r.left, r: r.right, t: r.top, b: r.bottom }]; }));
+    const all = [...rs.values()];
+    let ref = e => ({ l: Math.min(...all.map(a => a.l)), r: Math.max(...all.map(a => a.r)), t: Math.min(...all.map(a => a.t)), b: Math.max(...all.map(a => a.b)) });
+    if (alignBase === 'key') { const k = rs.get(alignKeyEl()); ref = () => k; }
+    else if (alignBase === 'parent') {
+      let c = els[0].parentElement;
+      while (c && !els.every(e => c.contains(e) && c !== e)) c = c.parentElement;
+      if (c && c !== document.documentElement) { const cb = contentBox(c); ref = () => cb; }
+      else ref = e => contentBox(e.parentElement || document.body);
+    }
+    const d = new Map(els.map(e => [e, { x: 0, y: 0 }]));
+    const keyEl = alignBase === 'key' ? alignKeyEl() : null;
+    if (op === 'hdist' || op === 'vdist') {
+      if (els.length < 3) return;
+      const H = op === 'hdist', lo = H ? 'l' : 't', hi = H ? 'r' : 'b';
+      const list = els.slice().sort((a, b) => (rs.get(a)[lo] + rs.get(a)[hi]) - (rs.get(b)[lo] + rs.get(b)[hi]));
+      const first = rs.get(list[0]), last = rs.get(list[list.length - 1]);
+      const total = list.reduce((n, e) => n + rs.get(e)[hi] - rs.get(e)[lo], 0);
+      const gap = (last[hi] - first[lo] - total) / (list.length - 1);
+      let cur = first[lo] + (first[hi] - first[lo]) + gap;
+      for (const e of list.slice(1, -1)) { const r = rs.get(e); d.get(e)[H ? 'x' : 'y'] = cur - r[lo]; cur += r[hi] - r[lo] + gap; }
+    } else {
+      for (const e of els) {
+        if (e === keyEl) continue;
+        const r = rs.get(e), t = ref(e);
+        if (op === 'left') d.get(e).x = t.l - r.l;
+        else if (op === 'right') d.get(e).x = t.r - r.r;
+        else if (op === 'hcenter') d.get(e).x = (t.l + t.r) / 2 - (r.l + r.r) / 2;
+        else if (op === 'top') d.get(e).y = t.t - r.t;
+        else if (op === 'bottom') d.get(e).y = t.b - r.b;
+        else if (op === 'vcenter') d.get(e).y = (t.t + t.b) / 2 - (r.t + r.b) / 2;
+      }
+    }
+    lastPush = 0;   // 1回の整列＝取り消し1回
+    const keep = { selected, ctlEl };
+    try {
+      for (const e of els) {
+        const m = d.get(e);
+        if (Math.abs(m.x) < 0.01 && Math.abs(m.y) < 0.01) continue;
+        const sel = uniqueSelector(e);
+        const own = ruleFor(media, sel).translate ?? (media !== 'all' ? ruleFor('all', sel).translate : undefined);
+        const cur = parseTranslate(own != null ? own : getComputedStyle(e).translate);
+        selected = e; ctlEl = e;   // 文字の一部（inline）を動かすときの印などは、その要素に対して付ける
+        setTranslate(cur.x + m.x, cur.y + m.y, sel);
+      }
+    } finally { selected = keep.selected; ctlEl = keep.ctlEl; }
+    renderAll(); updateBoxes();
+    setStatus('整列しました。保存すると CSS に書き込みます（元に戻すのは ⌘Z / Ctrl+Z）。', 'ok');
+  }
+  // 範囲で選んだ要素をクリック：選び直さずに「基準の要素」にする（整列の基準）
+  function pickAlignKey(e) {
+    const hit = multiSel.filter(x => document.contains(x) && x.contains(e.target));
+    if (!hit.length) return false;
+    const area = x => { const r = x.getBoundingClientRect(); return r.width * r.height; };
+    alignKey = hit.reduce((a, b) => area(b) < area(a) ? b : a); alignBase = 'key';
+    renderAll(); updateBoxes();
+    setStatus(`基準の要素にしました：${describe(alignKey)}（整列で、これを動かさずにそろえます）`, 'ok');
+    return true;
+  }
+  function alignControl() {
+    const els = multiSel.filter(e => document.contains(e)), key = alignKeyEl();
+    const sel = h('select', { title: '基準にする要素（選んだ要素をクリックしても決められます）' }, els.map((e, i) => h('option', { value: i, selected: e === key }, `${i + 1}. ${describe(e)}`)));
+    sel.onchange = () => { alignKey = els[+sel.value]; alignBase = 'key'; renderAll(); updateBoxes(); };
+    const base = (k, l, t) => h('button', { class: alignBase === k ? 'on' : '', title: t, onclick: () => { alignBase = k; renderAll(); updateBoxes(); } }, l);
+    const btn = (op, l, t, dis) => h('button', { class: 'btn', title: t, disabled: !!dis, onclick: () => alignDo(op) }, l);
+    return h('div', { class: 'alignbox' },
+      h('h4', {}, '整列'),
+      h('div', { class: 'seg' }, base('sel', '選択範囲', '選んだ全体を囲む四角を基準にする'), base('key', '基準の要素', '1つの要素を基準にして、そのほかをそろえる（基準は動かない）'), base('parent', '親要素', '親要素の中（余白の内側）を基準にする')),
+      h('div', { class: 'ctl', style: 'grid-template-columns:70px 1fr' }, h('div', { class: 'lab' }, '基準の要素'), sel),
+      h('div', { class: 'alignbtns' },
+        btn('left', '左揃え', '左端をそろえる'), btn('hcenter', '左右中央', '横の中央をそろえる'), btn('right', '右揃え', '右端をそろえる'),
+        btn('top', '上揃え', '上端をそろえる'), btn('vcenter', '上下中央', '縦の中央をそろえる'), btn('bottom', '下揃え', '下端をそろえる'),
+        btn('hdist', '横に等間隔', '両端の要素は動かさず、間を同じ間隔にする（3つ以上）', els.length < 3), btn('vdist', '縦に等間隔', '両端の要素は動かさず、間を同じ間隔にする（3つ以上）', els.length < 3)),
+      h('div', { class: 'hint', style: 'font-size:10px' }, '基準の要素は、選んだ要素をクリックしても決められます（赤い枠＝基準）。'));
+  }
   function groupMulti() {
     if (!isMulti()) return false;
     const g = { id: Date.now().toString(36), name: `グループ${groups.length + 1}`, color: GROUP_COLORS[groups.length % GROUP_COLORS.length], members: [] };
@@ -1498,6 +1585,7 @@
       opts.append(h('button', { class: 'btn', title: '範囲で選んだ要素をグループにまとめます（⌘G / Ctrl+G でも）', onclick: () => groupMulti() }, 'この範囲をグループにする'));
       opts.append(segMedia);
       main.append(opts);
+      main.append(alignControl());
       renderControls(sel, selected, { label: `範囲で選んだ ${multiSel.length}個` });
       return;
     }
@@ -1987,6 +2075,7 @@
       if (t) { e.preventDefault(); e.stopPropagation(); startEdit(t); }
       return;
     }
+    if (isMulti() && inMulti(multiSel)) { e.preventDefault(); e.stopPropagation(); startEdit(inMulti(multiSel)); return; }   // 範囲選択の中をダブルクリック：その要素の文章を編集
     if (beforeMulti.length > 1 && inMulti(beforeMulti)) {   // 選択モード中に範囲選択の中をダブルクリック：1回目のクリックで外れた範囲を戻してから編集
       e.preventDefault(); e.stopPropagation();
       const t = inMulti(beforeMulti);
@@ -2490,8 +2579,10 @@
     multiSel.forEach((el, i) => {
       if (!document.contains(el)) return;
       const r = el.getBoundingClientRect();
-      const b = h('div', { class: 'mbox', style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px` });
+      const isKey = alignBase === 'key' && el === alignKeyEl();
+      const b = h('div', { class: 'mbox' + (isKey ? ' mkey' : ''), style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px` });
       if (i === 0) b.append(h('span', {}, `範囲で選んだ ${multiSel.length}個`));
+      if (isKey) b.append(h('b', {}, '基準'));
       wrap.append(b);
     });
   }
@@ -2770,9 +2861,20 @@
     });
     hd.addEventListener('pointermove', e => {
       if (!st) return;
-      const dx = e.clientX - st.mx, dy = e.clientY - st.my;
+      let dx = e.clientX - st.mx;
+      const dy = e.clientY - st.my;
       const H = kind.includes('l') ? -1 : kind.includes('r') ? 1 : 0;   // 横に広げる向き
       const V = kind.includes('t') ? -1 : kind.includes('b') ? 1 : 0;   // 縦に広げる向き
+      if (H && !e.altKey) {   // 動かす辺が、すぐ上・すぐ下のアイテムの左右の端に近づいたら止まる（幅をそろえる）
+        if (!st.items) st.items = nearItems(selected, st.r);
+        const edge0 = (H === 1 ? st.r.right : st.r.left) + dx;
+        const hit = st.items.flatMap(it => [it.l, it.r].map(x => ({ d: x - edge0, at: x, it }))).filter(c => Math.abs(c.d) <= SNAP).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
+        if (hit) {
+          dx += hit.d;
+          const top = st.r.top, bot = st.r.bottom, gt = Math.max(0, Math.min(hit.it.t - scrollY, top)), gb = Math.min(innerHeight, Math.max(hit.it.b - scrollY, bot));
+          Object.assign(gv.style, { display: 'block', left: Math.round(hit.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
+        } else gv.style.display = 'none';
+      } else if (H) gv.style.display = 'none';
       let w = st.w, hh = st.h;
       const cropBox = st.img && cropping && cropping.el === selected;   // トリミング中は枠だけ変える（中の写真は cover で切り取られる）
       const edge = !H || !V;   // 辺（上下左右）をつかんだ：画像でも幅だけ・高さだけを自由に変える
@@ -2810,7 +2912,7 @@
     });
     const end = () => {
       if (!st) return;
-      st = null; rh.classList.remove('on');
+      st = null; hideGuides(); rh.classList.remove('on');
       renderAll(); updateBoxes();
       setStatus('大きさを変えました。保存すると CSS に書き込みます（AI に頼めば、どの画面幅でも崩れない形に直します）。', 'ok');
     };
@@ -3087,9 +3189,64 @@
     }
     return [...new Set(ys.map(Math.round))].sort((a, b) => a - b);
   }
+  // 横の吸着の相手：LP の内側の左右の余白（padding）の内側の端と、その外側の端。ページ上で幅のある要素と、動かす要素の親すべてから集める（1回のドラッグで1度だけ）
+  function contentCols(skip, top, bottom) {
+    const out = new Map(), W = Math.min(300, innerWidth * .3);
+    const anc = new Set(); for (let p = skip.parentElement; p && p !== document.documentElement; p = p.parentElement) anc.add(p);
+    const add = (x, kind, t, b) => { const k = kind + Math.round(x); const o = out.get(k); if (o) { o.t = Math.min(o.t, t); o.b = Math.max(o.b, b); } else out.set(k, { x, kind, t, b }); };
+    for (const el of [document.body, ...document.body.querySelectorAll('*')]) {
+      if (el === hostEl || hostEl.contains(el) || skip === el || skip.contains(el)) continue;
+      const isAnc = anc.has(el);
+      const r = el.getBoundingClientRect();
+      if (!isAnc && (r.width < W || r.bottom < top - 200 || r.top > bottom + 200)) continue;
+      const cs = getComputedStyle(el);
+      if (!isAnc && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+      const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+      if (!(pl > 0 || pr > 0)) continue;
+      const t = r.top + scrollY, b = r.bottom + scrollY;
+      add(r.left + (parseFloat(cs.borderLeftWidth) || 0) + pl, 'c', t, b);
+      add(r.right - (parseFloat(cs.borderRightWidth) || 0) - pr, 'c', t, b);
+      add(r.left, 'o', t, b); add(r.right, 'o', t, b);
+    }
+    return [...out.values()];
+  }
+  // 要素の左端・右端が、その線に近づいたら止まる（余白の内側の端と外側の端）
+  const colCands = (cols, left, right) => cols.flatMap(c => [{ d: c.x - left, at: c.x, col: c }, { d: c.x - right, at: c.x, col: c }]);
+  // 動かす要素のすぐ上・すぐ下にある「アイテム」（画像・文字・枠のある要素）。左右の端・中央にそろえて止まる（1回のドラッグで1度だけ集める）
+  function nearItems(skip, r) {
+    const cand = [];
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el === hostEl || hostEl.contains(el) || SKIP_TAGS.test(el.tagName) || skip === el || skip.contains(el) || el.contains(skip) || el.closest('svg') && el.tagName !== 'svg') continue;
+      const rr = el.getBoundingClientRect();
+      if (rr.width < 8 || rr.height < 8 || rr.width >= innerWidth - 2) continue;   // 画面いっぱいの区画などは相手にしない
+      if (rr.bottom < r.top - 450 || rr.top > r.bottom + 450) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+      const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+      if (!(MEDIA_TAGS.test(el.tagName) || own || isBox(el))) continue;
+      cand.push(rr);
+    }
+    const ov = c => Math.min(c.right, r.right) - Math.max(c.left, r.left);
+    const best = list => list.reduce((b, c) => {
+      const o = ov(c) > 0, bo = b && ov(b.c) > 0, gap = b ? b.gap : 0;
+      const g = c.gap;
+      if (!b) return { c, gap: g };
+      if (o !== bo) return o ? { c, gap: g } : b;
+      return g < b.gap - 1 || (Math.abs(g - b.gap) <= 1 && ov(c) > ov(b.c)) ? { c, gap: g } : b;
+    }, null);
+    const above = cand.filter(c => c.bottom <= r.top + 2 && ov(c) > -150).map(c => Object.assign(c, { gap: r.top - c.bottom }));
+    const below = cand.filter(c => c.top >= r.bottom - 2 && ov(c) > -150).map(c => Object.assign(c, { gap: c.top - r.bottom }));
+    return [best(above), best(below)].filter(Boolean).map(({ c }) => ({ l: c.left, r: c.right, t: c.top + scrollY, b: c.bottom + scrollY }));
+  }
+  const itemCands = (items, left, right) => items.flatMap(it => {
+    const col = { t: it.t, b: it.b }, cx = (it.l + it.r) / 2, w = right - left;
+    return [{ d: it.l - left, at: it.l, col }, { d: it.r - right, at: it.r, col },
+      { d: cx - (left + w / 2), at: cx, col, t: SNAP_C }];
+  });
   function snapMove(nx, ny, lock = '') {
     const r0 = elDrag.r, el = elDrag.el;
     if (!elDrag.edges) elDrag.edges = colorEdges(el);
+    if (!elDrag.cols) { elDrag.cols = contentCols(el, elDrag.r.top, elDrag.r.bottom); elDrag.items = nearItems(el, elDrag.r); }
     const left = r0.left - elDrag.x + nx, top = r0.top - elDrag.y + ny;
     const px = snapBox(el, r0, 'x'), py = snapBox(el, r0, 'y');
     const pick = cands => cands.reduce((best, c) => Math.abs(c.d) <= (c.t || SNAP) && (!best || Math.abs(c.d) < Math.abs(best.d)) ? c : best, null);
@@ -3099,6 +3256,8 @@
       { d: px.left - left, at: px.left },                                                   // 親の左端
       { d: px.right - (left + r0.width), at: px.right },                                    // 親の右端
       { d: -nx, at: r0.left - elDrag.x + r0.width / 2 },                                    // 元の位置（ずらす前）
+      ...itemCands(elDrag.items, left, left + r0.width),                                     // すぐ上・すぐ下のアイテムの左右の端・中央
+      ...colCands(elDrag.cols, left, left + r0.width),                                       // LP の左右の余白の内側（padding の内側の端）と外側の端
     ]);
     let sy = pick([
       { d: py.top + py.height / 2 - (top + r0.height / 2), at: py.top + py.height / 2, t: SNAP_C },
@@ -3114,7 +3273,12 @@
     ]);
     if (lock === 'y') sx = null;   // まっすぐ動かしている方向以外は吸着で動かさない
     if (lock === 'x') sy = null;
-    if (sx) { nx += sx.d; Object.assign(gv.style, { display: 'block', left: Math.round(sx.at) + 'px', top: Math.min(py.top, top) + 'px', height: Math.max(py.height, r0.height) + 'px' }); } else gv.style.display = 'none';
+    if (sx) {
+      nx += sx.d;
+      // 余白の端に吸着したときの線は、その要素の縦の範囲（画面内）まで。それ以外は従来どおり
+      const c = sx.col, gt = c ? Math.max(0, Math.min(c.t - scrollY, top)) : Math.min(py.top, top), gb = c ? Math.min(innerHeight, Math.max(c.b - scrollY, top + r0.height)) : Math.min(py.top, top) + Math.max(py.height, r0.height);
+      Object.assign(gv.style, { display: 'block', left: Math.round(sx.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
+    } else gv.style.display = 'none';
     if (sy) { ny += sy.d; Object.assign(gh.style, { display: 'block', top: Math.round(sy.at) + 'px', left: Math.min(px.left, left) + 'px', width: Math.max(px.width, r0.width) + 'px' }); } else gh.style.display = 'none';
     return { x: Math.round(nx), y: Math.round(ny) };
   }
@@ -3258,12 +3422,25 @@
     let dx = e.clientX - pvDrag.mx, dy = e.clientY - pvDrag.my;
     if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }   // Shift でまっすぐ
     if (Math.hypot(dx, dy) > 2) pvDrag.moved = true;
-    pvDrag.p.style.left = pvDrag.l + dx + 'px'; pvDrag.p.style.top = pvDrag.t + dy + 'px';
+    let ddx = dx;
+    if (!e.altKey) {   // 置いた画像も、LP の左右の余白の端に吸着する（横だけ）
+      const p = pvDrag.p, w = p.getBoundingClientRect().width;
+      if (!pvDrag.colsRaw) { const r = p.getBoundingClientRect(); pvDrag.colsRaw = contentCols(p, r.top, r.bottom); pvDrag.items = nearItems(p, r); pvDrag.cx = r.left + w / 2; }
+      const left = pvDrag.cx + dx - w / 2;
+      const best = [...colCands(pvDrag.colsRaw, left, left + w), ...itemCands(pvDrag.items, left, left + w)].reduce((b, c) => Math.abs(c.d) <= SNAP && (!b || Math.abs(c.d) < Math.abs(b.d)) ? c : b, null);
+      if (best) {
+        ddx = dx + best.d;
+        const c = best.col, r = p.getBoundingClientRect(), gt = Math.max(0, Math.min(c.t - scrollY, r.top)), gb = Math.min(innerHeight, Math.max(c.b - scrollY, r.bottom));
+        Object.assign(gv.style, { display: 'block', left: Math.round(best.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
+      } else gv.style.display = 'none';
+    } else gv.style.display = 'none';
+    pvDrag.p.style.left = pvDrag.l + ddx + 'px'; pvDrag.p.style.top = pvDrag.t + dy + 'px';
     placePvHandles();
   }, true);
   document.addEventListener('mouseup', e => {
     if (!pvDrag) return;
     e.preventDefault(); e.stopPropagation();
+    hideGuides();
     suppressClick = true;   // 離したときのクリックで、ほかの要素を選ばない
     if (pvDrag.moved && pvDrag.p._onMoved) pvDrag.p._onMoved();
     pvDrag = null;
@@ -3376,13 +3553,14 @@
       return;
     }
     if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
-    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target)) { e.preventDefault(); e.stopPropagation(); if (isMulti() && e.detail < 2) pickAlignKey(e); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
     const behind = e.metaKey || e.ctrlKey;
     const el = behind ? pickBehind(e) : pickAt(e);
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
+    if (isMulti() && !behind && pickAlignKey(e)) return;
     beforeClick = selected;
     beforeMulti = isMulti() ? multiSel.slice() : [];
     if (el !== selected) pushSel();
