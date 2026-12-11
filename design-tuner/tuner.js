@@ -135,7 +135,7 @@
       if (!selecting) return;
       e.preventDefault(); e.stopPropagation();
       if (dragged) return;   // つかんで動かした直後は、選び直さない
-      parent.postMessage({ type: 'dt-click', x: e.clientX, y: e.clientY, meta: e.metaKey || e.ctrlKey }, location.origin);
+      parent.postMessage({ type: 'dt-click', x: e.clientX, y: e.clientY, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey }, location.origin);
       try { parent.focus(); } catch {}   // キー操作（⌘Z・Esc など）が親のパネルに届くように
     }, true);
     let hv = 0;
@@ -3020,6 +3020,8 @@
     }
     return [...out];
   }
+  // 窓（スマホ・iPad）で選んだ対象なら、その窓の幅。それ以外はいまのページの幅
+  const viewW = () => (pvView && pvOpen && media === pvView.cls && pvView.v.col && selected === pvView.parentEl) ? pvView.v.w : window.innerWidth;
   function unsavedNote(sel) {
     if (!sel) return '';
     const before = JSON.parse(savedRules);
@@ -3032,7 +3034,7 @@
       }
     }
     return parts.length ? `
-（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${window.innerWidth}px で確認）` : '';
+（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${viewW(sel)}px${viewW(sel) !== window.innerWidth ? `（${pvView.v.name}表示）` : ''}で確認）` : '';
   }
   // 未保存の調整を AI に渡す：保存はせず、画面には出し続ける（AI が確定させたら再読み込みで入れ替わる）
   function handOff(sel) {
@@ -4745,7 +4747,7 @@
   }
   // プレビューの中でクリックした要素を、親ページの同じ要素として選ぶ。適用先（media）はその画面の幅に合わせる
   let pvSelEl = null, pvMan = null;
-  function pvSelectFrom(v, x, y) {
+  function pvSelectFrom(v, x, y, shift = false) {
     const doc = v.frame.contentDocument; if (!doc) return;
     const t = doc.elementFromPoint(x, y);
     const el = pickAt({ target: t, clientX: x, clientY: y });
@@ -4754,6 +4756,9 @@
     const sel = uniqueSelector(el);
     const mine = findEl(document, sel, pathOf(el));   // セレクタで見つからない・複数あるときは、body からの順番の道すじで探す（窓の中だけ .in などの状態クラスが違っても合うように）
     if (!mine) { setStatus('この要素は、PC 側のページに見つかりませんでした。', 'err'); return; }
+    // 「＋ 要素を指す」中・グループ編集中は、PC のページと同じく、選択は変えずに指す・足すだけ
+    if (pickingForChat) { addChatRef(mine, shift); return; }
+    if (groupAdding) { toggleMember(mine, shift); return; }
     if (mine !== selected) pushSel();
     selected = mine; scope = 'one'; childTrail = []; multiSel = [];
     const bpv = +config.breakpoint || 768;
@@ -4761,7 +4766,10 @@
     hoverBox.style.display = 'none';
     tab = 'element';
     pvView = { parentEl: mine, el, v, cls: media };
+    selPs = null; selPsHost = null;
+    const wasComposing = composing();
     renderAll(); updateBoxes();
+    addChatRef(mine, false, wasComposing);   // 指示欄の対象にも入れる（PC のページで選んだときと同じ）
     v.focusSel = currentSelector();   // 選んだ画面自身は、選び直しでスクロールさせない
     setStatus(`${v.name}画面（${v.w}px）で選びました。直すと${media === 'pc' ? 'PC' : 'SP'}だけに効きます（${describe(mine)}）`, 'ok');
   }
@@ -4771,7 +4779,7 @@
     if (!['dt-click', 'dt-hover', 'dt-key', 'dt-drag'].includes(d.type)) return;
     const v = pvShown().find(x => x.frame && x.frame.contentWindow === e.source);
     if (!v) return;
-    if (d.type === 'dt-click') pvSelectFrom(v, d.x, d.y);
+    if (d.type === 'dt-click') pvSelectFrom(v, d.x, d.y, !!d.shift);
     else if (d.type === 'dt-drag') pvManual(v, d);
     else if (d.type === 'dt-hover') {
       const doc = v.frame.contentDocument; if (!doc) return;
