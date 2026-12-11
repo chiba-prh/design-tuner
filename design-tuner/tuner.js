@@ -1566,7 +1566,7 @@
     { sec: '余白', prop: 'gap', label: '子要素の間隔', type: 'length', tok: 'length', when: cs => /flex|grid/.test(cs.display) },
     { sec: '背景・形', prop: 'background-color', label: '背景色', type: 'color', tok: 'color' },
     { sec: '背景・形', prop: 'border-color', label: '枠線の色', type: 'color', tok: 'color' },
-    { sec: '背景・形', prop: 'border-width', label: '枠線の太さ', type: 'length', opt: { max: 20 } },
+    { sec: '背景・形', prop: 'border-width', label: '枠線の太さ', type: 'length', opt: { max: 20, step: 0.5 }, hint: '0.5px ずつ。↑↓キーでも変えられます' },
     { sec: '背景・形', prop: 'border-style', label: '枠線の種類', type: 'select', options: ['none', 'solid', 'dashed', 'dotted', 'double'] },
     { sec: '背景・形', prop: 'stroke', label: '線の色（図）', type: 'color', tok: 'color', when: (cs, el) => !!el.closest('svg') },
     { sec: '背景・形', prop: 'fill', label: '塗り（図）', type: 'color', tok: 'color', when: (cs, el) => !!el.closest('svg') },
@@ -1915,7 +1915,7 @@
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
-    if (hasBorder(selected && !isMulti() ? getComputedStyle(selected) : cs)) main.append(propRow(PROPS.find(p => p.prop === 'border-color')));   // 枠線が見えている要素は、枠線の色もすぐ出す
+    if (hasBorder(selected && !isMulti() ? getComputedStyle(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     main.append(bgExtras(sel, refEl, true));   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
