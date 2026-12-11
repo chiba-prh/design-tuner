@@ -3309,6 +3309,13 @@
   const hasBg = el => el && el.tagName !== 'IMG' && getComputedStyle(el).backgroundImage.includes('url(');
   const canCrop = el => el && (el.tagName === 'IMG' || hasBg(el));
   // クリックした所の要素：文字の無い覆い（リンクの枠・飾りの div など）に当たったときは、その下のいちばん手前の画像を選ぶ
+  // pointer-events:none でクリックが素通りする「画像」と「自分の文字を持つ要素」（写真に重ねた名前など）の一覧
+  function noPointer(doc) {
+    const own = x => [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    const list = [...doc.images];
+    for (const x of doc.body ? doc.body.querySelectorAll('*') : []) if (!MEDIA_TAGS.test(x.tagName) && own(x) && !hostEl.contains(x) && getComputedStyle(x).pointerEvents === 'none') list.push(x);
+    return list;
+  }
   function pickAt(e) {
     const el = e.target;
     if (!el || el.nodeType !== 1) return el;
@@ -3316,7 +3323,7 @@
     const doc = el.ownerDocument || document;
     const zOf = x => { for (let n = x; n && n.nodeType === 1; n = n.parentElement) { const z = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(z)) return z; } return 0; };
     const ze = zOf(el);
-    const over = [...doc.images].filter(i => {
+    const over = noPointer(doc).filter(i => {
       if (i === el || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') return false;
       const r = i.getBoundingClientRect();
       if (!(r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) return false;
@@ -3337,7 +3344,7 @@
   // 候補は、画像・背景・枠・自分の文字を持つ要素だけ（中身のない入れ物は飛ばす）。pointer-events:none の画像も含める
   function stackAt(e) {
     const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && !hostEl.contains(x) && x !== document.documentElement && x !== document.body);
-    for (const i of document.images) {   // pointer-events:none の画像は一覧に出ないので、DOM の順（後ろに書かれたほうが手前）で差し込む
+    for (const i of noPointer(document)) {   // pointer-events:none の画像・文字は一覧に出ないので、DOM の順（後ろに書かれたほうが手前）で差し込む
       if (stack.includes(i) || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') continue;
       const r = i.getBoundingClientRect();
       if (!(r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) continue;
