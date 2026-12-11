@@ -4602,8 +4602,10 @@
     selectMany(els);
     if (els.length) { if (els.length === 1) addChatRef(els[0], false, wasComposing); else addChatRefMany(els, wasComposing); }
   }, true);
-  const inSelection = t => isMulti() ? multiSel.some(el => el.contains(t)) : (selected && selected.contains(t));
-  const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target);
+  // pointer-events:none の画像（飾り）は、押しても e.target にならない。選んでいる要素の枠の中を押したときは、その要素を押したものとして扱う
+  const inNoPointerBox = (el, e) => { if (!el || !e || e.clientX == null || el.nodeType !== 1 || gcs(el).pointerEvents !== 'none') return false; const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+  const inSelection = (t, e) => isMulti() ? multiSel.some(el => el.contains(t) || inNoPointerBox(el, e)) : (selected && (selected.contains(t) || inNoPointerBox(selected, e)));
+  const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target, e);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
@@ -4612,6 +4614,16 @@
     const { x, y } = parseTranslate(own != null ? own : gcs(selected).translate);
     elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: boxRect(selected), el: selected };
   }, true);
+  // 動かす計算（吸着・書き込み・再描画）は、1フレームに1回だけ（動きが速くても、ポインターに遅れず付いてくる）。マウスを離したときは、残りを先にやってから確定
+  function elDragApply() {
+    if (!elDrag || !elDrag.pend) return;
+    const { dx, dy, shift, alt } = elDrag.pend; elDrag.pend = null; elDrag.raf = 0;
+    // Shift を押している間は、縦か横のまっすぐだけ（動いた量の大きい方）
+    const lock = shift ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : '';
+    let nx = Math.round(elDrag.x + (lock === 'y' ? 0 : dx)), ny = Math.round(elDrag.y + (lock === 'x' ? 0 : dy));
+    if (!alt) ({ x: nx, y: ny } = snapMove(nx, ny, lock)); else hideGuides();   // Alt を押している間は吸着しない
+    setTranslate(nx, ny, elDrag.sel);
+  }
   document.addEventListener('mousemove', e => {
     if (!elDrag) return;
     const dx = e.clientX - elDrag.mx, dy = e.clientY - elDrag.my;
@@ -4619,14 +4631,13 @@
     elDrag.moved = true;
     e.preventDefault(); e.stopPropagation();
     hoverBox.style.display = 'none';
-    // Shift を押している間は、縦か横のまっすぐだけ（動いた量の大きい方）
-    const lock = e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : '';
-    let nx = Math.round(elDrag.x + (lock === 'y' ? 0 : dx)), ny = Math.round(elDrag.y + (lock === 'x' ? 0 : dy));
-    if (!e.altKey) ({ x: nx, y: ny } = snapMove(nx, ny, lock)); else hideGuides();   // Alt を押している間は吸着しない
-    setTranslate(nx, ny, elDrag.sel);
+    elDrag.pend = { dx, dy, shift: e.shiftKey, alt: e.altKey };
+    if (!elDrag.raf) elDrag.raf = requestAnimationFrame(elDragApply);
   }, true);
   document.addEventListener('mouseup', () => {
     if (!elDrag) return;
+    if (elDrag.raf) cancelAnimationFrame(elDrag.raf);
+    elDragApply();
     if (elDrag.moved) suppressClick = true;
     hideGuides();
     elDrag = null;
@@ -4672,7 +4683,7 @@
       return;
     }
     if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
-    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target)) { e.preventDefault(); e.stopPropagation(); if (isMulti() && e.detail < 2) pickAlignKey(e); return; }
+    if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target, e)) { e.preventDefault(); e.stopPropagation(); if (isMulti() && e.detail < 2) pickAlignKey(e); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     if (e.detail >= 2) return;
