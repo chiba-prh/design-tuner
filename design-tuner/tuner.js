@@ -3028,14 +3028,14 @@
     const before = JSON.parse(savedRules);
     const parts = [];
     for (const key of relatedKeys(sel)) {
-      const tag = key === sel ? '' : (/::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : `${key} に `);
+      const tag = /::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : key === sel ? '' : `${key} に `;   // 対象そのものが飾り（…::after）のときも、飾りの値だと分かるように
       for (const m of ['all', 'pc', 'sp']) {
         const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
         for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
       }
     }
     return parts.length ? `
-（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${viewW(sel)}px${viewW(sel) !== window.innerWidth ? `（${pvView.v.name}表示）` : ''}で確認）` : '';
+（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${viewW(sel)}px${viewW(sel) !== window.innerWidth ? `（${pvView.v.name}表示）` : ''} で確認）` : '';
   }
   // 未保存の調整を AI に渡す：保存はせず、画面には出し続ける（AI が確定させたら再読み込みで入れ替わる）
   function handOff(sel) {
