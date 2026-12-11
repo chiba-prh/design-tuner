@@ -2241,10 +2241,12 @@
     const [tox, toy] = (cs.transformOrigin || '').split(' ').map(parseFloat).map(x => isNaN(x) ? 0 : x);
     let m = null; const mm = cs.transform.match(/^matrix\(([^)]*)\)$/); if (mm) { const a = mm[1].split(',').map(parseFloat); m = { a: a[0], b: a[1], c: a[2], d: a[3], e: a[4], f: a[5] }; }
     const ang = (parseFloat(cs.rotate) || 0) * Math.PI / 180;
+    const scl = (cs.scale && cs.scale !== 'none' ? cs.scale : '1').split(' ').map(parseFloat), sx = scl[0] || 1, sy = scl.length > 1 ? (scl[1] || 1) : sx;
     const tr = (cs.translate || '').split(' ').map(parseFloat).map(x => isNaN(x) ? 0 : x);
     const pts = [[0, 0], [w, 0], [w, hh], [0, hh]].map(([x, y]) => {
       let px = x - tox, py = y - toy;
       if (m) { const nx = m.a * px + m.c * py + m.e, ny = m.b * px + m.d * py + m.f; px = nx; py = ny; }
+      px *= sx; py *= sy;
       if (ang) { const nx = px * Math.cos(ang) - py * Math.sin(ang), ny = px * Math.sin(ang) + py * Math.cos(ang); px = nx; py = ny; }
       return [ox + l + tox + px + (tr[0] || 0), oy + t + toy + py + (tr[1] || 0)];
     });
@@ -2338,6 +2340,12 @@
     op.addEventListener('input', () => { opv.textContent = op.value + '%'; setProp('opacity', String(op.value / 100), psel); });
     main.append(row('透明度', op, opv));
     main.append(row('重なり順', numIn('z-index', parseInt(cs.zIndex, 10) || 0, -100, 1000, 1, v => setProp('z-index', String(v), psel))));
+    if (/url\(/.test(cs.backgroundImage)) {
+      const bs = h('select', {}, ...[['contain', '全体を収める（contain）'], ['cover', '枠いっぱいに（cover）'], ['100% 100%', '枠に合わせて伸ばす']].map(([v2, l2]) => h('option', { value: v2 }, l2)));
+      const cur = cs.backgroundSize; bs.value = ['contain', 'cover', '100% 100%'].includes(cur) ? cur : 'contain';
+      bs.addEventListener('change', () => { setProp('background-size', bs.value, psel); updateBoxes(); });
+      main.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, 'はみ出し方', h('small', {}, 'background-size')), h('div', { class: 'in' }, bs)));
+    }
     const im = (cs.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/) || [])[1];
     if (im) {
       const u = h('input', { type: 'text', value: im.replace(location.origin, ''), style: 'width:100%' });
@@ -2498,7 +2506,7 @@
     deg = Math.round(deg * 10) / 10;
     if (deg === 0) {
       setProp('rotate', '', sel);
-      if (ctlEl && gcs(ctlEl).rotate !== 'none') setProp('rotate', '0deg', sel);   // ページ自身の CSS に回転があるときは、消さずに 0deg と書く
+      if (ctlEl && (psOk() && ctlEl === selected ? getComputedStyle(selected, selPs) : gcs(ctlEl)).rotate !== 'none') setProp('rotate', '0deg', sel);   // ページ自身の CSS に回転があるときは、消さずに 0deg と書く
     } else setProp('rotate', deg + 'deg', sel);
   }
   function rotateControl(sel) {
@@ -3433,8 +3441,10 @@
     if (psOk()) {   // 図形（飾り）を選んでいるときは、飾りの四角だけに枠を出す
       const b = psBox(selected, selPs);
       mBox.style.display = pBox.style.display = 'none'; rh.style.display = 'none'; bandEls.forEach(n => { if (!n.classList.contains('on')) n.style.display = 'none'; });
-      if (!b) { selBox.style.display = 'none'; return; }
+      if (!b) { selBox.style.display = 'none'; rh.style.display = 'none'; return; }
       Object.assign(selBox.style, { display: 'block', left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
+      rh.classList.add('img'); rh.classList.remove('norot');   // 画像と同じつまみ（四隅は縦横比そのまま、辺は片方だけ、上の丸で回転）
+      Object.assign(rh.style, { display: 'block', left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
       selBox.querySelector('.tag').textContent = `図形（${PS_LAB[selPs]}）${psImgName(selected, selPs)}`;
       return;
     }
@@ -3629,8 +3639,8 @@
     const angleAt = (e, c) => Math.atan2(e.clientX - c.x, -(e.clientY - c.y)) * 180 / Math.PI;   // 中心から真上が 0°、右回りがプラス
     rot.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !selected || !ctlSel) return;
-      if (!canRotate(selected)) { setStatus('この要素は回転できません', 'err'); return; }
-      const r = selected.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      if (!psOk() && !canRotate(selected)) { setStatus('この要素は回転できません', 'err'); return; }
+      const r = psOk() ? (psBox(selected, selPs) || selected.getBoundingClientRect()) : selected.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       st = { c, a0: angleAt(e, c), v0: parseAngle(getVal('rotate', ctlSel).v), sel: ctlSel };
       rot.setPointerCapture(e.pointerId); rh.classList.add('on');
       e.preventDefault(); e.stopPropagation();
@@ -3650,6 +3660,32 @@
     };
     rot.addEventListener('pointerup', end); rot.addEventListener('pointercancel', end);
     rot.addEventListener('dblclick', () => { if (!ctlSel) return; setRotate(0, ctlSel); renderAll(); updateBoxes(); setStatus('回転を0°に戻しました。', 'ok'); });
+  }
+
+  // 図形（飾り）の大きさ変更：画像のつまみと同じ操作（四隅＝縦横比そのまま・Shift で自由／辺＝片方だけ）。左・上のつまみは left／top も合わせて、反対側の辺を止める
+  function psResizeStart(e) {
+    const b = psBox(selected, selPs); if (!b || !ctlSel) return null;
+    return { ps: true, mx: e.clientX, my: e.clientY, b, spec: psSpec(selected, selPs), psel: pseudoSel(currentSelector(), selPs) };
+  }
+  function psResizeStep(kind, st, dx, dy, e) {
+    const b = st.b, H = kind.includes('l') ? -1 : kind.includes('r') ? 1 : 0, V = kind.includes('t') ? -1 : kind.includes('b') ? 1 : 0;
+    let w = b.w, hh = b.h;
+    const corner = H && V;
+    if (corner && !e.shiftKey) {
+      const kw = (b.w + H * dx) / b.w, kh = (b.h + V * dy) / b.h, k = Math.max(kw, kh);
+      w = Math.max(8, Math.round(b.w * k)); hh = Math.max(8, Math.round(w * b.h / b.w));
+    } else {
+      if (H) w = Math.max(8, Math.round(b.w + H * dx));
+      if (V) hh = Math.max(8, Math.round(b.h + V * dy));
+    }
+    if (H) setProp('width', w + 'px', st.psel);
+    if (V || (corner && !e.shiftKey)) setProp('height', hh + 'px', st.psel);
+    if (corner && !e.shiftKey) { setProp('width', w + 'px', st.psel); }
+    const farX = st.spec.left == null && st.spec.right != null, farY = st.spec.top == null && st.spec.bottom != null;
+    if (H === -1 || (farX && H)) psPosWrite('x', H === -1 ? b.l + (b.w - w) : b.l, { ...b, w }, st.spec, st.psel);
+    if (V === -1 || (farY && V)) psPosWrite('y', V === -1 ? b.t + (b.h - hh) : b.t, { ...b, h: hh }, st.spec, st.psel);
+    rh.querySelector('.rhsize').textContent = `${w} × ${hh}`;
+    updateBoxes();
   }
   // 大きさ変更の1歩ぶん（PC の画面のつまみも、スマホ・iPad の窓の中のつまみも同じ処理）。st.el＝大きさを測る要素（窓の中なら、その窓の中の要素）
   function resizeStart(el, x, y, extra = {}) {
@@ -3711,12 +3747,13 @@
     let st = null;
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !selected || !ctlSel) return;
-      st = resizeStart(selected, e.clientX, e.clientY);
+      st = psOk() ? psResizeStart(e) : resizeStart(selected, e.clientX, e.clientY);
+      if (!st) return;
       hd.setPointerCapture(e.pointerId);
       rh.classList.add('on');
       e.preventDefault(); e.stopPropagation();
     });
-    hd.addEventListener('pointermove', e => { if (st) resizeStep(kind, st, e.clientX - st.mx, e.clientY - st.my, e); });
+    hd.addEventListener('pointermove', e => { if (st) (st.ps ? psResizeStep : (k, a, b, c, d) => resizeStep(k, a, b, c, d))(kind, st, e.clientX - st.mx, e.clientY - st.my, e); });
     const end = () => {
       if (!st) return;
       st = null; hideGuides(); rh.classList.remove('on');
