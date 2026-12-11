@@ -596,6 +596,11 @@
     .inspect:disabled{opacity:.4;cursor:default}
     .rbox{position:fixed;outline:2px solid #8250df;background:rgba(130,80,223,.08);border-radius:2px}
     .rbox span{position:absolute;left:-2px;top:-20px;background:#8250df;color:#fff;font:700 11px/18px "Hiragino Sans","Yu Gothic UI",sans-serif;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
+    .attstrip{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.attstrip:empty{display:none}
+    .att{position:relative;width:46px;height:46px}.att img{width:46px;height:46px;object-fit:cover;border-radius:5px;border:1px solid #d0d7de;display:block}
+    .att button{position:absolute;top:-6px;right:-6px;width:16px;height:16px;padding:0;border-radius:50%;border:1px solid #57606a;background:#fff;color:#24292f;font-size:11px;line-height:1;cursor:pointer}
+    .bimgs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.bimgs img{width:56px;height:56px;object-fit:cover;border-radius:5px;border:1px solid #d0d7de;cursor:zoom-in;display:block}
+    textarea.attover{outline:2px dashed #8250df}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
     .aistate{font-size:10px;color:#8250df;font-weight:700}
     .notice{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -3225,7 +3230,59 @@
     }
     applyLive();
   }
-  async function postRequest(t, text, mediaFor = media) {
+  // ---------- 参考画像の添付（⌘V で貼る／ドラッグ＆ドロップ／「画像を添付」）。送る前にサムネイルを出し、送るときに data/attachments/ へ保存 ----------
+  const ATT_MAX = 6, ATT_BYTES = 10 * 1024 * 1024, ATT_OK = /^image\/(png|jpe?g|gif|webp)$/;
+  const attDrafts = {};   // 入力欄ごとの添付待ち { items: [{ file, url }] }。再描画しても残す
+  const attState = key => attDrafts[key] || (attDrafts[key] = { items: [] });
+  function attachUI(state, ta, onNotice) {
+    const strip = h('div', { class: 'attstrip' });
+    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, style: 'display:none' });
+    const btn = h('button', { class: 'btn small attbtn', type: 'button', title: '参考画像を付ける（⌘V で貼り付け・ドラッグ＆ドロップもできます）', onclick: () => input.click() }, '画像を添付');
+    const draw = () => {
+      strip.textContent = '';
+      state.items.forEach((it, i) => strip.append(h('span', { class: 'att' }, h('img', { src: it.url, alt: '' }),
+        h('button', { type: 'button', title: '外す', onclick: () => { URL.revokeObjectURL(it.url); state.items.splice(i, 1); draw(); } }, '×'))));
+    };
+    const add = files => {
+      let skipped = 0, over = 0;
+      for (const f of files) {
+        if (!f || !ATT_OK.test(f.type)) { skipped++; continue; }
+        if (f.size > ATT_BYTES) { over++; continue; }
+        if (state.items.length >= ATT_MAX) { over++; continue; }
+        state.items.push({ file: f, url: URL.createObjectURL(f) });
+      }
+      draw();
+      if (skipped) onNotice('画像（png・jpg・gif・webp）だけ添付できます。ほかのファイルは付けていません。');
+      else if (over) onNotice(`画像は ${ATT_MAX}枚まで・1枚 10MB までです。入りきらないものは付けていません。`);
+    };
+    input.addEventListener('change', () => { add([...input.files]); input.value = ''; });
+    ta.addEventListener('paste', e => {
+      const fs = [...(e.clipboardData && e.clipboardData.items || [])].filter(i => i.kind === 'file' && /^image\//.test(i.type)).map(i => i.getAsFile()).filter(Boolean);
+      if (fs.length) { e.preventDefault(); add(fs); }   // 画像のないとき（文字の貼り付け）はそのまま
+    });
+    const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    ta.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); ta.classList.add('attover'); });
+    ta.addEventListener('dragleave', () => ta.classList.remove('attover'));
+    ta.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); ta.classList.remove('attover'); add([...e.dataTransfer.files]); });
+    draw();
+    return { strip, btn, input };
+  }
+  // 送るとき：添付待ちを保存して、ROOT からの相対パスの一覧を返す。失敗したら null（送らない）
+  async function uploadAttach(state) {
+    const paths = [];
+    for (const it of state.items) {
+      try {
+        const res = await fetch(API + '/__tuner/attach?name=' + encodeURIComponent(it.file.name || 'image.png'), { method: 'POST', headers: { 'Content-Type': it.file.type }, body: it.file });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error);
+        paths.push(j.path);
+      } catch (e) { setStatus('画像を送れませんでした: ' + e.message, 'err'); return null; }
+    }
+    return paths;
+  }
+  const attClear = state => { for (const it of state.items) URL.revokeObjectURL(it.url); state.items.length = 0; };
+  const attImgs = (images, cls = 'bimgs') => (images || []).length ? h('div', { class: cls }, ...images.map(p => h('a', { href: API + '/' + p, target: '_blank', title: '原寸で開く' }, h('img', { src: API + '/' + p, alt: '参考画像' })))) : null;
+  async function postRequest(t, text, mediaFor = media, images = []) {
     if (!text.trim()) return null;
     if (!requireAuthor()) return null;
     const note = t.kind ? '' : unsavedNote(t.selector);
@@ -3234,7 +3291,7 @@
     if (!t.kind && chatRefs.length) ({ refs, text } = takeRefs(text));
     try {
       const res = await fetch(API + '/__tuner/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text, refs,
+        author: authorInput.value.trim(), page: pagePath(), selector: t.selector, group: t.group, element: t.element, kind: t.kind || '', media: mediaFor, text, refs, images,
       }) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error);
@@ -3245,10 +3302,15 @@
   }
   {
     const ta = $('.asktext');
+    const st = attState('__ask'), ui = attachUI(st, ta, m => setStatus(m, 'err'));
+    ta.after(ui.strip); $('.askrow').prepend(ui.btn, ui.input);
     const send = async () => {
-      const item = await postRequest(askTarget(), ta.value);
+      if (!ta.value.trim()) return;
+      const images = st.items.length ? await uploadAttach(st) : [];
+      if (!images) return;
+      const item = await postRequest(askTarget(), ta.value, media, images);
       if (!item) return;
-      ta.value = '';
+      ta.value = ''; attClear(st); ui.strip.textContent = '';
       if (tab === 'requests') renderAll();
     };
     ta.addEventListener('keydown', e => {
@@ -3261,6 +3323,7 @@
     return h('div', { class: 'bub ' + (m.from === 'ai' ? 'ai' : 'me') },
       h('div', { class: 'who' }, m.from === 'ai' ? 'AI' : `${m.name || ''}さん`, '　', fmt(m.at)),
       h('div', {}, m.text),
+      attImgs(m.images),
       (m.refs || []).length ? h('div', { class: 'meta' }, '指した要素：' + m.refs.map(r => `${r.mark}${r.element}`).join('　')) : null);
   }
   function showTarget(r) {
@@ -3283,7 +3346,7 @@
       h('span', { class: 'meta' }, r.group ? `グループ「${r.group}」` : (r.element || '')),
       r.selector ? h('button', { class: 'btn small', onclick: () => showTarget(r) }, 'この要素を見る') : null));
     const box = h('div', { class: 'thread' });
-    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at, refs: r.refs }));
+    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at, refs: r.refs, images: r.images }));
     for (const m of r.messages || []) box.append(bubble(m));
     const wl = workingLine(viewStatus(r));
     if (wl) box.append(wl);
@@ -3291,26 +3354,29 @@
     const ta = h('textarea', { placeholder: r.status === 'done' ? '続けて頼む（送ると「未対応」に戻ります）' : '続けて書く（Enterで送る／Shift+Enterで改行）' });
     ta.value = drafts[r.id] || '';
     ta.addEventListener('input', () => { drafts[r.id] = ta.value; });
+    const st = attState('r:' + r.id), ui = attachUI(st, ta, m => setStatus(m, 'err'));
     const send = async () => {
       let text = ta.value.trim();
       if (!text || !requireAuthor()) return;
+      const images = st.items.length ? await uploadAttach(st) : [];
+      if (!images) return;
       const note = unsavedNote(r.selector);
       if (note) { text += note; handOff(r.selector); }
       let refs = [];
       if (chatRefs.length) ({ refs, text } = takeRefs(text));
       try {
         const res = await fetch(API + '/__tuner/message', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim(), refs }) });
+          body: JSON.stringify({ id: r.id, text, author: authorInput.value.trim(), refs, images }) });
         const j = await res.json();
         if (!res.ok) throw new Error(j.error);
         Object.assign(r, j.item);
-        drafts[r.id] = '';
+        drafts[r.id] = ''; attClear(st);
         setStatus(aiAuto ? '続きを送りました。AI が作業を始めます。' : '続きを送りました。Claude / Codex に「design-tuner の依頼を処理して」と伝えてください。', 'ok');
         renderAll();
       } catch (e) { setStatus('送れませんでした: ' + e.message, 'err'); }
     };
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
-    main.append(ta, h('div', { style: 'margin-top:6px;display:flex' }, h('button', { class: 'btn primary', onclick: send }, '送る')));
+    main.append(ta, ui.strip, h('div', { style: 'margin-top:6px;display:flex;gap:6px' }, ui.btn, ui.input, h('button', { class: 'btn primary', onclick: send }, '送る')));
     requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
   }
   // ツール改善：design-tuner 自体への要望・不具合。サイトの依頼とは分けて、AI が本体のリポジトリで直す

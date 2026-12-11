@@ -407,6 +407,22 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
 
+// 参考画像（依頼に貼り付けた画像）。data/attachments/ に置き、依頼には ROOT からの相対パスで持たせる
+const ATT_DIR = path.join(DATA_DIR, 'attachments');
+const ATT_REL = path.relative(ROOT, ATT_DIR).split(path.sep).join('/');
+const ATT_MAX_BYTES = 10 * 1024 * 1024, ATT_MAX_COUNT = 6;
+const ATT_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+let attN = 0;
+function cleanImages(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(x => typeof x === 'string' && x.startsWith(ATT_REL + '/') && /^[\w.-]+\.(png|jpe?g|gif|webp)$/i.test(x.slice(ATT_REL.length + 1))).slice(0, ATT_MAX_COUNT);
+}
+async function readRaw(req, limit) {
+  const chunks = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > limit) throw Object.assign(new Error('too large'), { code: 413 }); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
 async function handleApi(req, res, pathname) {
   const config = await loadConfig();
   const fonts = await loadFonts();
@@ -563,6 +579,20 @@ async function handleApi(req, res, pathname) {
     console.log(`[ツール改善] GitHub に送りました（${st.ahead || '?'}件）`);
     return send(res, 200, { ok: true, pushed: st.ahead, commits: st.commits });
   }
+  if (pathname === '/__tuner/attach' && req.method === 'POST') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const fromName = path.extname(String(q.get('name') || '')).slice(1).toLowerCase().replace('jpeg', 'jpg');
+    const fromType = ATT_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()];
+    const ext = ['png', 'jpg', 'gif', 'webp'].includes(fromName) ? fromName : fromType;
+    if (!ext) return send(res, 400, { error: '画像は png・jpg・gif・webp だけ添付できます' });
+    let buf;
+    try { buf = await readRaw(req, ATT_MAX_BYTES); } catch (e) { return send(res, e.code === 413 ? 413 : 400, { error: e.code === 413 ? '画像は 1枚 10MB までです' : String(e.message) }); }
+    if (!buf.length) return send(res, 400, { error: '画像が空です' });
+    await fsp.mkdir(ATT_DIR, { recursive: true });
+    const name = `${Date.now().toString(36)}-${++attN}.${ext}`;
+    await fsp.writeFile(path.join(ATT_DIR, name), buf);
+    return send(res, 200, { ok: true, path: `${ATT_REL}/${name}` });
+  }
   if (pathname === '/__tuner/requests' && req.method === 'GET') {
     return send(res, 200, await readRequests());
   }
@@ -575,7 +605,7 @@ async function handleApi(req, res, pathname) {
     const item = list.find(r => r.id === body.id);
     if (!item) return send(res, 404, { error: 'request not found' });
     const at = new Date().toISOString();
-    item.messages.push({ at, from: 'designer', name: body.author || '', text, ...(Array.isArray(body.refs) && body.refs.length ? { refs: body.refs.slice(0, 20) } : {}) });
+    item.messages.push({ at, from: 'designer', name: body.author || '', text, ...(Array.isArray(body.refs) && body.refs.length ? { refs: body.refs.slice(0, 20) } : {}), ...(cleanImages(body.images).length ? { images: cleanImages(body.images) } : {}) });
     if (item.status === 'done' || item.status === 'question') item.status = 'open';
     item.updatedAt = at;
     await writeJson(path.join(DATA_DIR, 'requests.json'), list);
@@ -592,6 +622,7 @@ async function handleApi(req, res, pathname) {
       id: Date.now().toString(36), at: new Date().toISOString(), status: 'open', messages: [],
       author: body.author || '', page: body.page || '', selector: body.selector || '',
       media: body.media || 'all', text: String(body.text).trim(), element: body.element || '', group: body.group || '', kind: body.kind || '', refs: Array.isArray(body.refs) ? body.refs.slice(0, 20) : [],
+      ...(cleanImages(body.images).length ? { images: cleanImages(body.images) } : {}),
     };
     list.push(item);
     await writeJson(p, list);

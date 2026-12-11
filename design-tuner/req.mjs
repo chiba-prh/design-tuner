@@ -39,9 +39,10 @@ function print(r, all) {
   if (r.selector) console.log(`  対象セレクタ: ${r.selector}${r.media && r.media !== 'all' ? `（${r.media} だけ）` : ''}`);
   console.log(`  依頼（${r.author || ''}さん）: ${r.text}`);
   const refLines = refs => (refs || []).forEach(x => console.log(`    ${x.mark} ${x.element} → ${x.selector}${x.now ? `（今：幅 ${x.now.width}・高さ ${x.now.height}・文字 ${x.now.fontSize}、画面幅 ${x.now.viewport}）` : ''}`));
-  refLines(r.refs);
+  const imgLines = m => (m.images || []).forEach(x => console.log(`    参考画像: ${path.join(path.dirname(FILE), 'attachments', path.basename(x))}`));
+  refLines(r.refs); imgLines(r);
   const msgs = all ? r.messages : r.messages.slice(-1);
-  for (const m of msgs) { console.log(`  ${who(m)}: ${m.text}`); refLines(m.refs); }
+  for (const m of msgs) { console.log(`  ${who(m)}: ${m.text}`); refLines(m.refs); imgLines(m); }
   if (!all && r.messages.length > 1) console.log(`  （やりとり ${r.messages.length}件。全部見るには show ${r.id}）`);
 }
 
@@ -62,7 +63,7 @@ function snapshot() {
   for (const r of reqs) {
     const last = r.messages[r.messages.length - 1];
     const needs = r.status === 'open' || (last && last.from === 'designer' && r.status !== 'doing');
-    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `${r.kind === 'tool' ? 'ツール改善' : '依頼'} ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).replace(/\s+/g, ' ').slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）`);
+    if (needs) items.set('r:' + r.id + ':' + r.messages.length, `${r.kind === 'tool' ? 'ツール改善' : '依頼'} ${r.id}「${(last && last.from === 'designer' ? last.text : r.text).replace(/\s+/g, ' ').slice(0, 40)}」（${r.group ? 'グループ「' + r.group + '」' : (r.element || 'ページ全体')}）${((last && last.from === 'designer' ? last : r).images || []).length ? `（参考画像 ${(last && last.from === 'designer' ? last : r).images.length}枚）` : ''}`);
   }
   for (const t of texts) if (t.status === 'open') items.set('t:' + t.id, `文章の書き換え ${t.id}「${String(t.newText || '').slice(0, 40)}」`);
   return items;
