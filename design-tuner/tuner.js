@@ -1723,7 +1723,7 @@
     const own = ruleFor(media, sel)[prop];
     if (own != null) return { v: own, set: true };
     if (media !== 'all' && ruleFor('all', sel)[prop] != null) return { v: ruleFor('all', sel)[prop], set: false };
-    const cs = gcs(ctlEl);
+    const cs = psOk() && ctlEl === selected ? getComputedStyle(selected, selPs) : gcs(ctlEl);   // 図形（飾り）を選んでいるときは、飾りの値
     let v = cs.getPropertyValue(prop);
     if (prop === 'color' || prop === 'background-color') v = cs.getPropertyValue(prop) === 'rgba(0, 0, 0, 0)' ? 'transparent' : toHex(v);
     if (prop === 'font-family') v = v.split(',').slice(0, 2).join(',');
@@ -2200,7 +2200,7 @@
   // ---------- 図形（::before / ::after で描かれた矢印・飾り）を選んで、位置・大きさ・回転・表示を直す ----------
   var selPs = null, selPsHost = null;   // 選んでいる飾りの種類（'::before' / '::after'）とその持ち主。var：起動途中の描き直しからも参照されるため
   const PS_LAB = { '::before': '前の飾り', '::after': '後ろの飾り' };
-  const psOk = () => !!(selPs && selPsHost && selPsHost === selected && document.contains(selected));
+  function psOk() { return !!(selPs && selPsHost && selPsHost === selected && document.contains(selected)); }   // function：起動の途中の描き直しからも呼ばれるため
   const zIdx = el => { for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const z = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(z)) return z; } return 0; };
   // 飾りに直接書かれている left/right/top/bottom/width/height（% や calc のまま）。図形を動かすとき、元の単位・向きを保つために使う
   function psSpec(el, ps) {
@@ -2263,7 +2263,7 @@
         if (!anyKind && !psIsShape(cs)) continue;
         if (anyKind && !psIsShape(cs) && !(parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0)) continue;
         const b = psBox(el, ps); if (!b) continue;
-        if (e.clientX >= b.left && e.clientX <= b.left + b.width && e.clientY >= b.top && e.clientY <= b.top + b.height) out.push({ el, ps, z: zIdx(el) });
+        if (e.clientX >= b.left && e.clientX <= b.left + b.width && e.clientY >= b.top && e.clientY <= b.top + b.height) { const oz = parseInt(cs.zIndex, 10), hr = el.getBoundingClientRect(); out.push({ el, ps, z: isNaN(oz) ? zIdx(el) : oz, small: b.width * b.height < 0.5 * Math.max(1, hr.width * hr.height) }); }
       }
     }
     return out.sort((a, b) => b.z - a.z || ((a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : -1));
@@ -2271,7 +2271,7 @@
   // ふつうのクリック：図形のほうが手前に描かれていて、クリックした先がその持ち主の中の文字・画像でなければ、図形を選ぶ
   function pickAtX(e) {
     const base = pickAt(e);
-    const c = base && base.nodeType === 1 ? psCands(e, false).find(x => x.el !== base && !x.el.contains(base) && (x.z > zIdx(base) || (x.z === zIdx(base) && (base.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING)))) : null;
+    const c = base && base.nodeType === 1 ? psCands(e, false).find(x => (x.el !== base || x.small) && (!x.el.contains(base) || x.small) && (x.z > zIdx(base) || (x.z === zIdx(base) && (base.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING)))) : null;
     return c ? { el: c.el, ps: c.ps } : { el: base, ps: null };
   }
   // ⌘＋クリック：図形（飾り）も含めて、重なっているものを手前から順に1つずつ奥へ
@@ -2331,6 +2331,7 @@
       main.append(row('大きさ', wIn, hIn, h('label', { class: 'shn' }, ck, '比率固定')));
     }
     const ang = parseFloat(cs.rotate) || 0;
+    main.append(flipControl(psel));
     main.append(row('回転', numIn('度', Math.round(ang * 10) / 10, -360, 360, 1, v => setProp('rotate', v + 'deg', psel))));
     const op = h('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round(parseFloat(cs.opacity) * 100) });
     const opv = h('span', { class: 'shv' }, op.value + '%');
@@ -2475,7 +2476,7 @@
     setProp('scale', val, sel);
     // 消しても、ページ自身の CSS に反転（scale）が入っていれば反転が残る。そのときは 1 1 と明示して戻す
     if (!val && ctlEl) {
-      const [cx, cy] = parseScale(gcs(ctlEl).scale);
+      const [cx, cy] = parseScale((psOk() && ctlEl === selected ? getComputedStyle(selected, selPs) : gcs(ctlEl)).scale);
       if (cx !== 1 || cy !== 1) setProp('scale', '1 1', sel);
     }
     renderAll(); updateBoxes();
