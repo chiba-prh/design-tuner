@@ -157,6 +157,10 @@
 
   const SCRIPT = document.currentScript;
   const API = SCRIPT && SCRIPT.src ? new URL(SCRIPT.src).origin : location.origin;
+  // 窓（スマホ・iPad の表示）から選んだ要素は、数値の表示もその窓の中の要素から読む（PC のページの要素は幅が違うので値がずれる）
+  var pvView = null;   // { parentEl, el, v, cls }  var：起動の途中から呼ばれても落ちないように
+  const viewEl = el => (pvView && el === pvView.parentEl && typeof pvOpen !== 'undefined' && pvOpen && media === pvView.cls && pvView.el.isConnected && pvView.v.col) ? pvView.el : el;
+  const gcs = (el, ps) => getComputedStyle(viewEl(el), ps);
   const LS = 'design-tuner:';
 
   // ---------- 状態 ----------
@@ -210,7 +214,7 @@
   }
   function resolveVar(value) {
     // var(--x) を今の値に置き換える（カラーピッカー表示用）
-    return String(value).replace(/var\((--[\w-]+)\)/g, (_, n) => tokenValues[n] ?? getComputedStyle(document.documentElement).getPropertyValue(n).trim());
+    return String(value).replace(/var\((--[\w-]+)\)/g, (_, n) => tokenValues[n] ?? gcs(document.documentElement).getPropertyValue(n).trim());
   }
   function tokenType(value) {
     const v = String(value).trim();
@@ -870,7 +874,7 @@
     if (el !== selected) pushSel();
     selected = el; scope = defaultScope(el); multiSel = []; childTrail = [];
     if (tab !== 'element') tab = 'element';
-    media = mediaForWidth();
+    pvView = null; media = mediaForWidth();
     const r = el.getBoundingClientRect();
     if (r.bottom < 0 || r.top > innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     renderAll(); updateBoxes();
@@ -894,7 +898,7 @@
         const cKids = layerKids(c);
         const cOpen = cKids.length && !lClosed.has(c) && (lOpen.has(c) || (path.has(c) && c !== selected));
         const { name, sub } = layerName(c);
-        const cs = getComputedStyle(c);
+        const cs = gcs(c);
         const row = h('div', { class: 'lrow' + (c === selected || multiSel.includes(c) ? ' sel' : '') + (path.has(c) && c !== selected ? ' anc' : '') + (refEls.has(c) ? ' ref' : '') + (cs.display === 'none' || cs.visibility === 'hidden' ? ' dim' : ''),
           style: `padding-left:${4 + depth * 12}px`, title: uniqueSelector(c) },
           h('span', { class: 'ltog' }, cKids.length ? (cOpen ? '▾' : '▸') : ''),
@@ -1165,7 +1169,7 @@
   const clear = c => !c || c === 'transparent' || /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)$/.test(c);
   const isBox = el => {
     if (BOX_SKIP.test(el.tagName) || el.closest('svg')) return false;
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     if (!clear(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== 'none')) return true;
     if (cs.boxShadow && cs.boxShadow !== 'none') return true;
     return ['Top', 'Right', 'Bottom', 'Left'].some(s => parseFloat(cs['border' + s + 'Width']) > 0 && cs['border' + s + 'Style'] !== 'none' && !clear(cs['border' + s + 'Color']));
@@ -1176,7 +1180,7 @@
       if (el === hostEl || hostEl.contains(el) || el.closest('svg') && el.tagName.toUpperCase() !== 'SVG') return false;
       const media = /^(IMG|SVG|VIDEO|CANVAS)$/i.test(el.tagName) || (hasBg(el) && !(el.innerText || '').trim());
       if (!media) return false;
-      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect(), cs = gcs(el);
       return r.width && r.height && L >= r.left && R <= r.right && T >= r.top && B <= r.bottom && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0;
     };
     const all = [...document.body.querySelectorAll('*')].filter(ok);
@@ -1199,7 +1203,7 @@
       if (r.right < L || r.left > R || r.bottom < T || r.top > B) continue;   // 当たっていない
       if (!content && !(r.left >= L && r.right <= R && r.top >= T && r.bottom <= B && isBox(el))) continue;   // 枠は、四角にまるごと入っているときだけ
       if (r.width * r.height > window.innerWidth * window.innerHeight * 0.5) continue;   // 画面の半分を超える大きな要素は選ばない
-      const cs = getComputedStyle(el);
+      const cs = gcs(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
       hits.push(el);
     }
@@ -1211,7 +1215,7 @@
     pushSel();
     if (els.length === 1) { selected = els[0]; scope = 'one'; multiSel = []; }
     else { multiSel = els; selected = els[0]; scope = 'multi'; }
-    childTrail = []; media = mediaForWidth(); tab = 'element';
+    childTrail = []; pvView = null; media = mediaForWidth(); tab = 'element';
     setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
     renderAll(); updateBoxes();
   }
@@ -1220,7 +1224,7 @@
   let alignKey = null, alignBase = 'sel';   // 基準の要素・基準の種類（sel = 選択範囲 / key = 基準の要素 / parent = 親要素）
   const alignKeyEl = () => (multiSel.includes(alignKey) && document.contains(alignKey) ? alignKey : multiSel.find(e => document.contains(e)));
   const contentBox = el => {
-    const r = boxRect(el), cs = getComputedStyle(el), f = k => parseFloat(cs[k]) || 0;
+    const r = boxRect(el), cs = gcs(el), f = k => parseFloat(cs[k]) || 0;
     return { l: r.left + f('borderLeftWidth') + f('paddingLeft'), r: r.right - f('borderRightWidth') - f('paddingRight'), t: r.top + f('borderTopWidth') + f('paddingTop'), b: r.bottom - f('borderBottomWidth') - f('paddingBottom') };
   };
   function alignDo(op) {
@@ -1267,7 +1271,7 @@
         if (Math.abs(m.x) < 0.01 && Math.abs(m.y) < 0.01) continue;
         const sel = uniqueSelector(e);
         const own = ruleFor(media, sel).translate ?? (media !== 'all' ? ruleFor('all', sel).translate : undefined);
-        const cur = parseTranslate(own != null ? own : getComputedStyle(e).translate);
+        const cur = parseTranslate(own != null ? own : gcs(e).translate);
         selected = e; ctlEl = e;   // 文字の一部（inline）を動かすときの印などは、その要素に対して付ける
         setTranslate(cur.x + m.x, cur.y + m.y, sel);
       }
@@ -1375,7 +1379,7 @@
     for (const el of document.body.querySelectorAll('*')) {
       if (el === hostEl || hostEl.contains(el) || el.closest('.__dt-dropped') || SKIP_TAGS.test(el.tagName) && !SHAPES.test(el.tagName)) continue;
       for (const ps of ['', '::before', '::after']) {
-        const cs = getComputedStyle(el, ps || null);
+        const cs = gcs(el, ps || null);
         if (ps && (cs.content === 'none' || cs.content === 'normal' || cs.display === 'none')) continue;
         if (!ps && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
         if ((ps || [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) && (ps ? cs.content !== '""' && cs.content !== "''" : true)) add(cs.color, el, ps, 'color');
@@ -1401,7 +1405,7 @@
             if (!k.startsWith('--')) continue;
             let node = null; try { node = document.querySelector(r.selectorText); } catch {}
             if (!node) continue;
-            const v = getComputedStyle(node).getPropertyValue(k).trim();
+            const v = gcs(node).getPropertyValue(k).trim();
             if (!/^(#|rgb|hsl)/i.test(v) || normHex(v) !== hex) continue;
             const key = k + '@' + r.selectorText;
             if (seen.has(key)) continue; seen.add(key);
@@ -1419,7 +1423,7 @@
     const tmp = document.createElement('style');
     tmp.textContent = vars.map(v => `${v.root ? ':root' : v.selector}{${v.name}:#010203 !important}`).join('\n');
     document.head.append(tmp);
-    const literal = item.uses.filter(u => getComputedStyle(u.el, u.ps || null).getPropertyValue(u.prop === 'background-image' ? 'background-image' : u.prop) .includes(item.c));
+    const literal = item.uses.filter(u => gcs(u.el, u.ps || null).getPropertyValue(u.prop === 'background-image' ? 'background-image' : u.prop) .includes(item.c));
     tmp.remove();
     // 同じクラスの要素がすべて同じ使い方なら、クラスのセレクタでまとめて書く
     const groups = new Map();
@@ -1451,7 +1455,7 @@
       for (const w of plan.writes) {
         const sel = w.ps ? pseudoSel(w.sel, w.ps) : w.sel;
         if (w.prop === 'background-image') {
-          const now = getComputedStyle(w.el, w.ps || null).backgroundImage, next = now.split(w.cur).join(v);
+          const now = gcs(w.el, w.ps || null).backgroundImage, next = now.split(w.cur).join(v);
           if (next !== now) { setProp('background-image', next, sel); w.cur = cssColor(v); }
         } else setProp(w.prop, v, sel);
       }
@@ -1594,14 +1598,14 @@
   function setTranslate(x, y, sel, keepFields = false) {
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
     // 消しても、ページ自身の CSS の translate が残るときは 0 と明示する（反転・回転と同じ考え方）
-    if (x === 0 && y === 0 && selected && getComputedStyle(selected).translate !== 'none' && getComputedStyle(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
+    if (x === 0 && y === 0 && selected && gcs(selected).translate !== 'none' && gcs(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
     // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
     const r = rules[media][sel];
     if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
     // 文字の一部（span など display:inline）は translate が効かないので、動かすときだけ inline-block にする（自動で付けた印を残す）
     const mark = rr => (rr && rr.__auto || []).find(a => a.src === sel && a.props.includes('display') && a.kind === 'move');
     if (r && r.translate) {
-      if (!mark(r) && r.display == null && ctlEl && getComputedStyle(ctlEl).display === 'inline') {
+      if (!mark(r) && r.display == null && ctlEl && gcs(ctlEl).display === 'inline') {
         r.display = 'inline-block';
         (r.__auto = r.__auto || []).push({ src: sel, props: ['display'], kind: 'move', note: `${describe(ctlEl)} を動かすため inline-block にする（文字の一部は translate が効かないため）` });
         applyLive();
@@ -1631,10 +1635,10 @@
   function setZ(sel, mode) {
     const el = ctlEl;
     if (!el) return;
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     let z = parseInt(cs.zIndex); if (isNaN(z)) z = 0;
     const others = [...(el.parentElement ? el.parentElement.children : [])].filter(x => x !== el)
-      .map(x => parseInt(getComputedStyle(x).zIndex)).filter(n => !isNaN(n));
+      .map(x => parseInt(gcs(x).zIndex)).filter(n => !isNaN(n));
     if (mode === 'up') z += 1;
     else if (mode === 'down') z -= 1;
     else if (mode === 'top') z = Math.max(z, 0, ...others) + 1;
@@ -1646,7 +1650,7 @@
   }
   function zControl(sel) {
     const cur = ruleFor(media, sel)['z-index'];
-    const shown = cur != null ? cur : (ctlEl ? getComputedStyle(ctlEl).zIndex : 'auto');
+    const shown = cur != null ? cur : (ctlEl ? gcs(ctlEl).zIndex : 'auto');
     const b = (label, mode, title) => h('button', { class: 'btn small', title, onclick: () => setZ(sel, mode) }, label);
     const reset = h('button', { class: 'reset', title: '重なり順の調整を消す', onclick: () => { setProp('z-index', '', sel); if (ruleFor(media, sel).position === 'relative') setProp('position', '', sel); renderAll(); } }, '↺');
     return h('div', { class: 'ctl' + (cur != null ? ' changed' : '') },
@@ -1694,7 +1698,7 @@
   function parentGapRow(refEl) {
     const parent = refEl && refEl.parentElement;
     if (!parent || parent === document.body || hostEl.contains(parent)) return null;
-    const pcs = getComputedStyle(parent);
+    const pcs = gcs(parent);
     if (!/flex|grid/.test(pcs.display) || parent.children.length < 2) return null;
     let psel; try { psel = uniqueSelector(parent); } catch { return null; }
     const own = ruleFor(media, psel).gap;
@@ -1709,7 +1713,7 @@
     const own = ruleFor(media, sel)[prop];
     if (own != null) return { v: own, set: true };
     if (media !== 'all' && ruleFor('all', sel)[prop] != null) return { v: ruleFor('all', sel)[prop], set: false };
-    const cs = getComputedStyle(ctlEl);
+    const cs = gcs(ctlEl);
     let v = cs.getPropertyValue(prop);
     if (prop === 'color' || prop === 'background-color') v = cs.getPropertyValue(prop) === 'rgba(0, 0, 0, 0)' ? 'transparent' : toHex(v);
     if (prop === 'font-family') v = v.split(',').slice(0, 2).join(',');
@@ -1768,14 +1772,14 @@
       applyLive();
     };
     // 1) 自分の最大幅が狭い
-    const mw = getComputedStyle(el).maxWidth;
+    const mw = gcs(el).maxWidth;
     if (mw !== 'none' && parseFloat(mw) < W) add(sel, { 'max-width': 'none' }, `${label} の幅を ${W}px にするため、最大幅を外す`);
     // 2) 親が狭い → 足りる所まで順に広げる
-    const sideMargins = e => { const cs = getComputedStyle(e); const l = px(cs, 'marginLeft'), r = px(cs, 'marginRight'); return l === r ? 0 : l + r; };   // 左右同じ＝中央寄せの auto とみなす
+    const sideMargins = e => { const cs = gcs(e); const l = px(cs, 'marginLeft'), r = px(cs, 'marginRight'); return l === r ? 0 : l + r; };   // 左右同じ＝中央寄せの auto とみなす
     let need = W + sideMargins(el);
     const limit = document.documentElement.clientWidth;
     for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
-      const cs = getComputedStyle(a);
+      const cs = gcs(a);
       const pad = px(cs, 'paddingLeft') + px(cs, 'paddingRight') + px(cs, 'borderLeftWidth') + px(cs, 'borderRightWidth');
       if (a.getBoundingClientRect().width - pad + 0.5 >= need) break;
       if (need + pad > limit) { autoWarn = `画面幅（${limit}px）より広くなるため、これ以上は親を広げていません。`; break; }
@@ -1834,7 +1838,7 @@
         onclick: () => { setScope('class'); renderAll(); updateBoxes(); } }, clsSel ? `同じ種類すべて（${n}個）` : '同じ種類すべて'));
     const segMedia = h('div', { class: 'seg' },
       ...[['all', 'PC・SP共通'], ['pc', 'PCだけ'], ['sp', 'SPだけ']].map(([k, l]) =>
-        h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l)));
+        h('button', { class: media === k ? 'on' : '', onclick: () => setMedia(k) }, l)));
     if (isMulti()) {
       // 範囲で選んだ要素：まとめて調整。グループとして残すこともできる
       opts.append(h('div', { class: 'seg' },
@@ -1878,14 +1882,16 @@
     opts.append(segMedia);
     main.append(opts);
     // 中の文字が別の大きさ・色になっている（親の調整が見た目に出ない）ときだけ案内する
-    const pcs = getComputedStyle(selected);
+    const pcs = gcs(selected);
     const textEls = [...selected.querySelectorAll('*')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()));
-    const overridden = textEls.some(e => { const c = getComputedStyle(e); return c.fontSize !== pcs.fontSize || c.color !== pcs.color; });
+    const overridden = textEls.some(e => { const c = gcs(e); return c.fontSize !== pcs.fontSize || c.color !== pcs.color; });
     if (overridden)
       main.append(h('div', { class: 'warn' }, '文字はこの要素の中の別の要素に入っています。文字の大きさや色を変えても見た目が変わらないときは、文字を直接クリックして選んでください。'));
     const vw = window.innerWidth;
-    if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
-    if (media === 'pc' && vw < bp()) main.append(h('div', { class: 'warn' }, `「PCだけ」の調整は画面幅 ${bp()}px 以上で見えます。`));
+    const pvSeen = pvOpen && pvShown().find(v => v.loaded && (v.w >= bp() ? 'pc' : 'sp') === media);
+    if (media !== 'all' && pvSeen && (vw >= bp() ? 'pc' : 'sp') !== media) main.append(h('div', { class: 'hint', style: 'font-size:11px;margin:4px 0' }, `${media === 'sp' ? 'SP' : 'PC'}だけの調整は、右の${pvSeen.name}表示（${pvSeen.w}px）で確認できます`));
+    else if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
+    else if (media === 'pc' && vw < bp()) main.append(h('div', { class: 'warn' }, `「PCだけ」の調整は画面幅 ${bp()}px 以上で見えます。`));
 
     const sg = scopeGroup();
     renderControls(sel, selected, sg
@@ -1897,7 +1903,7 @@
   let ctlEl = null, ctlSel = null, ctlGroup = null;
   function renderControls(sel, refEl, ctx = {}) {
     ctlEl = refEl; ctlSel = sel; ctlGroup = ctx.group || null;
-    const cs = getComputedStyle(refEl);
+    const cs = gcs(refEl);
     // 同じ項目が「よく使う」と下のまとまりの両方にあるので、片方を変えたらもう片方も揃える
     const twins = {};
     const propRow = p => {
@@ -1931,7 +1937,7 @@
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
-    if (hasBorder(selected && !isMulti() ? getComputedStyle(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
+    if (hasBorder(selected && !isMulti() ? gcs(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
     { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
     main.append(bgExtras(sel, refEl, true));
@@ -1965,7 +1971,7 @@
   // ---------- 背景色が「ほかのもの」で描かれているとき：グラデーションの各色・::before / ::after の背景色・上に重なっている旨のヒント ----------
   const bgTwins = {};   // 「よく使う」と下のまとまりの両方に同じ行が出るので、片方を変えたらもう片方も揃える
   const normHex = v => { try { return toHex(resolveVar(v)); } catch { return ''; } };
-  const cssColor = v => { const t = document.createElement('span'); t.style.color = resolveVar(v); document.body.append(t); const c = getComputedStyle(t).color; t.remove(); return c; };   // 「#fde」などを computed の rgb(...) の形にする
+  const cssColor = v => { const t = document.createElement('span'); t.style.color = resolveVar(v); document.body.append(t); const c = gcs(t).color; t.remove(); return c; };   // 「#fde」などを computed の rgb(...) の形にする
   // 背景に使われている CSS 変数の名前（この要素にあたる規則の background / background-image の中の var(--名前)）
   function bgVarNames(el) {
     const names = new Set();
@@ -1987,11 +1993,11 @@
   // 疑似要素（::before / ::after）の枠線の色が、CSS 変数（自分か祖先が決めている。html・body は除く）から来ているとき、その変数と決めている要素を返す。
   // （var() の入った border は CSSOM から中身が読めないので、「値が枠線の色と同じ色の変数」を、近い要素から探す）
   function pseudoBorderVar(el, ps) {
-    const pcs = getComputedStyle(el, ps), target = toHex(pcs.getPropertyValue(`border-${borderSide(pcs)}-color`));
+    const pcs = gcs(el, ps), target = toHex(pcs.getPropertyValue(`border-${borderSide(pcs)}-color`));
     const eachRule = (list, fn) => { for (const r of list) { if (r.cssRules && !r.selectorText) eachRule(r.cssRules, fn); else if (r.selectorText) fn(r); } };
     const sheets = [...document.styleSheets].filter(sh => !(sh.ownerNode && sh.ownerNode.id === '__dt-live'));
     for (let node = el; node && node !== document.documentElement && node !== document.body; node = node.parentElement) {
-      const ncs = getComputedStyle(node);
+      const ncs = gcs(node);
       let found = null;
       for (const sh of sheets) {
         try {
@@ -2036,7 +2042,7 @@
     if (!el || isMulti()) return box;
     if (selected && document.contains(selected) && selected !== el) el = selected;   // グループ・同じ種類すべてのときも、いま選んでいる要素の見た目を基準にする
     if (quick) for (const k of Object.keys(bgTwins)) delete bgTwins[k];
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     const bg = cs.backgroundImage;
     const cols = gradColors(bg);
     const names = cols.length ? bgVarNames(el) : [];
@@ -2046,14 +2052,14 @@
       const vname = names.find(n => { const v = cs.getPropertyValue(n); return /^\s*(#|rgb|hsl|[a-z]+\s*$)/i.test(v) && normHex(v) === toHex(c0); });
       const change = v => {
         if (vname) { setProp(vname, v, sel); return; }
-        const now = getComputedStyle(el).backgroundImage, next = now.split(cur).join(v);
+        const now = gcs(el).backgroundImage, next = now.split(cur).join(v);
         if (next !== now) { setProp('background-image', next, sel); cur = cssColor(v); }
       };
       box.append(colorRow(`背景のグラデーションの色${i + 1}`, vname || 'background-image', toHex(c0), change, 'g' + i));
     });
     // ::before / ::after の飾りの背景
     for (const [ps, lab] of [['::before', '前の飾り'], ['::after', '後ろの飾り']]) {
-      const pc = getComputedStyle(el, ps);
+      const pc = gcs(el, ps);
       if (pc.content === 'none' || pc.content === 'normal' || pc.display === 'none') continue;
       const psel = pseudoSel(sel, ps);
       if (pc.backgroundColor !== 'rgba(0, 0, 0, 0)' && pc.backgroundColor !== 'transparent')
@@ -2068,7 +2074,7 @@
       gradColors(pc.backgroundImage).forEach((c0, i) => {
         let cur = c0;
         box.append(colorRow(`${lab}のグラデーションの色${i + 1}`, ps, toHex(c0), v => {
-          const now = getComputedStyle(el, ps).backgroundImage, next = now.split(cur).join(v);
+          const now = gcs(el, ps).backgroundImage, next = now.split(cur).join(v);
           if (next !== now) { setProp('background-image', next, psel); cur = cssColor(v); }
         }, 'pg' + ps + i));
       });
@@ -2103,7 +2109,7 @@
     const sync = () => { for (const t of shadowTwins[o.key]) if (t !== self && t.refresh) t.refresh(); };
     function build() {
       wrap.replaceChildren();
-      const cs = o.ps ? getComputedStyle(o.el, o.ps) : getComputedStyle(o.el);
+      const cs = o.ps ? gcs(o.el, o.ps) : gcs(o.el);
       const { list, first } = parseShadow(cs.getPropertyValue(o.prop), o.text);
       const rest = list.slice(1);
       const head = h('div', { class: 'lab' }, o.label, h('small', {}, o.prop));
@@ -2152,12 +2158,12 @@
     if (selected && document.contains(selected) && selected !== el) el = selected;
     if (quick) for (const k of Object.keys(shadowTwins)) delete shadowTwins[k];
     const has = (cs, prop) => { const v = cs.getPropertyValue(prop); return v && v !== 'none'; };
-    const cs0 = getComputedStyle(el);
+    const cs0 = gcs(el);
     const ownText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-    const add = o => { if (quick && !has(o.ps ? getComputedStyle(el, o.ps) : cs0, o.prop)) return; box.append(shadowRow({ el, ...o })); };
+    const add = o => { if (quick && !has(o.ps ? gcs(el, o.ps) : cs0, o.prop)) return; box.append(shadowRow({ el, ...o })); };
     add({ key: 'bs', label: '影', prop: 'box-shadow', ps: '', psel: sel });
     for (const [ps, lab] of [['::before', '前の飾り'], ['::after', '後ろの飾り']]) {
-      const pc = getComputedStyle(el, ps);
+      const pc = gcs(el, ps);
       if (pc.content === 'none' || pc.content === 'normal' || pc.display === 'none') continue;
       add({ key: 'bs' + ps, label: `影（${lab}）`, prop: 'box-shadow', ps, psel: pseudoSel(sel, ps) });
     }
@@ -2185,7 +2191,7 @@
     setProp('scale', val, sel);
     // 消しても、ページ自身の CSS に反転（scale）が入っていれば反転が残る。そのときは 1 1 と明示して戻す
     if (!val && ctlEl) {
-      const [cx, cy] = parseScale(getComputedStyle(ctlEl).scale);
+      const [cx, cy] = parseScale(gcs(ctlEl).scale);
       if (cx !== 1 || cy !== 1) setProp('scale', '1 1', sel);
     }
     renderAll(); updateBoxes();
@@ -2202,12 +2208,12 @@
   // ---------- 回転（独立した CSS の rotate。translate・scale とぶつからない。0° に戻ったら指定を消す） ----------
   const parseAngle = v => { const n = parseFloat(v); return !v || v === 'none' || isNaN(n) ? 0 : n; };
   const normAngle = a => { a = ((a % 360) + 360) % 360; return a > 180 ? a - 360 : a; };
-  const canRotate = el => el && (isImgEl(el) || getComputedStyle(el).display !== 'inline');
+  const canRotate = el => el && (isImgEl(el) || gcs(el).display !== 'inline');
   function setRotate(deg, sel) {
     deg = Math.round(deg * 10) / 10;
     if (deg === 0) {
       setProp('rotate', '', sel);
-      if (ctlEl && getComputedStyle(ctlEl).rotate !== 'none') setProp('rotate', '0deg', sel);   // ページ自身の CSS に回転があるときは、消さずに 0deg と書く
+      if (ctlEl && gcs(ctlEl).rotate !== 'none') setProp('rotate', '0deg', sel);   // ページ自身の CSS に回転があるときは、消さずに 0deg と書く
     } else setProp('rotate', deg + 'deg', sel);
   }
   function rotateControl(sel) {
@@ -2366,7 +2372,7 @@
   function mediaSeg() {
     return h('div', { class: 'opts' }, h('div', { class: 'seg' },
       ...[['all', 'PC・SP共通'], ['pc', 'PCだけ'], ['sp', 'SPだけ']].map(([k, l]) =>
-        h('button', { class: media === k ? 'on' : '', onclick: () => { media = k; renderAll(); } }, l))));
+        h('button', { class: media === k ? 'on' : '', onclick: () => setMedia(k) }, l))));
   }
   function renderGroups() {
     main.append(h('p', { class: 'hint' }, '複数の要素をグループにまとめて、まとめて調整したり、AI にまとめて指示したりできます。'));
@@ -2382,7 +2388,7 @@
       const on = g.id === activeGroupId;
       main.append(h('div', { class: 'gcard' + (on ? ' on' : ''), style: `--gc:${g.color}` },
         h('i', { class: 'gdot' }), h('b', { class: 'gtitle' }, g.name), h('span', { class: 'gcount' }, `${g.members.length}個`),
-        h('button', { class: 'btn', onclick: () => { activeGroupId = on ? null : g.id; media = mediaForWidth(); setGroupAdding(false); renderAll(); updateBoxes(); } }, on ? '編集を終わる' : '編集'),
+        h('button', { class: 'btn', onclick: () => { activeGroupId = on ? null : g.id; pvView = null; media = mediaForWidth(); setGroupAdding(false); renderAll(); updateBoxes(); } }, on ? '編集を終わる' : '編集'),
         h('button', { class: 'gdel', title: 'グループを消す（付けた調整は残ります）', onclick: () => {
           groups = groups.filter(x => x !== g);
           if (on) { activeGroupId = null; setGroupAdding(false); }
@@ -2426,9 +2432,9 @@
   // （inline-block の中の改行は見た目に出ないため。親が大きい・中にブロックがあるときは今までどおりその要素を編集）
   const INLINE_LEVEL = /^(inline|inline-block|inline-flex|inline-grid)$/;
   function editTargetFor(el) {
-    if (!el || !INLINE_LEVEL.test(getComputedStyle(el).display)) return el;
+    if (!el || !INLINE_LEVEL.test(gcs(el).display)) return el;
     let a = el.parentElement;
-    while (a && a !== document.body && INLINE_LEVEL.test(getComputedStyle(a).display)) a = a.parentElement;
+    while (a && a !== document.body && INLINE_LEVEL.test(gcs(a).display)) a = a.parentElement;
     if (!a || a === document.body || a === document.documentElement || /^(MAIN|SECTION|ARTICLE|HEADER|FOOTER|NAV|ASIDE|FORM|TABLE)$/i.test(a.tagName)) return el;
     if (a.querySelector(BLOCKY) || a.querySelector('input, textarea, select, button, svg, video, canvas, iframe')) return el;   // 文字だけの親に限る
     const r = a.getBoundingClientRect();
@@ -2452,7 +2458,7 @@
     const range = sel.getRangeAt(0);
     if (!range.collapsed) range.deleteContents();
     let n = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement, child = null;
-    for (; n && n !== root; n = n.parentElement) if (/^(inline-block|inline-flex|inline-grid)$/.test(getComputedStyle(n).display)) child = n;   // いちばん外側の inline-block
+    for (; n && n !== root; n = n.parentElement) if (/^(inline-block|inline-flex|inline-grid)$/.test(gcs(n).display)) child = n;   // いちばん外側の inline-block
     const br = document.createElement('br');
     if (child) {
       const tail = document.createRange(); tail.selectNodeContents(child); tail.setStart(range.startContainer, range.startOffset);
@@ -2674,9 +2680,9 @@
   function refsPayload() {
     return chatRefs.map(r => {
       const el = r.el && document.contains(r.el) ? r.el : null;
-      const cs = el && getComputedStyle(el), b = el && el.getBoundingClientRect();
+      const ve = el && viewEl(el), cs = el && gcs(el), b = el && (ve !== el ? boxRect(ve) : el.getBoundingClientRect());
       return { n: r.n, mark: r.mark || circ(r.n), selector: r.selector, element: r.desc,
-        now: el ? { width: Math.round(b.width) + 'px', height: Math.round(b.height) + 'px', fontSize: cs.fontSize, viewport: window.innerWidth + 'px' } : null };
+        now: el ? { width: Math.round(b.width) + 'px', height: Math.round(b.height) + 'px', fontSize: cs.fontSize, viewport: ve !== el ? `${pvView.v.w}px（${pvView.v.name}表示で測定）` : window.innerWidth + 'px' } : null };
     });
   }
   function takeRefs(text) {
@@ -2714,13 +2720,30 @@
     $('.askto').append(t ? h('span', {}, '対象：', h('b', {}, t.label)) : h('span', {}, '開いている依頼の続きは、上の欄に書いてください'));
   }
   // 指示を送るとき、その要素（グループ）の「パネルで変えたけれど未保存の値」を添える（AI からは保存した値しか見えないため）
+  // この対象に関係する未保存の調整のセレクタ：対象そのもの・その ::before/::after・グループの各メンバー（とその飾り）・この選択で書いた CSS 変数（--x）の書き込み先
+  function relatedKeys(sel) {
+    const parts = splitTop(sel).map(x => x.trim());
+    const before = JSON.parse(savedRules);
+    const out = new Set();
+    for (const m of ['all', 'pc', 'sp']) {
+      for (const [key, r] of Object.entries(rules[m] || {})) {
+        const ks = splitTop(key).map(x => x.trim());
+        if (key === sel || ks.some(k => parts.some(p => k === p || k === p + '::before' || k === p + '::after'))) out.add(key);
+        else if (Object.keys(r).some(k => k.startsWith('--') && r[k] !== ((before[m] || {})[key] || {})[k])) out.add(key);
+      }
+    }
+    return [...out];
+  }
   function unsavedNote(sel) {
     if (!sel) return '';
     const before = JSON.parse(savedRules);
     const parts = [];
-    for (const m of ['all', 'pc', 'sp']) {
-      const now = (rules[m] || {})[sel] || {}, was = (before[m] || {})[sel] || {};
-      for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+    for (const key of relatedKeys(sel)) {
+      const tag = key === sel ? '' : (/::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : `${key} に `);
+      for (const m of ['all', 'pc', 'sp']) {
+        const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
+        for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+      }
     }
     return parts.length ? `
 （パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${window.innerWidth}px で確認）` : '';
@@ -2728,12 +2751,12 @@
   // 未保存の調整を AI に渡す：保存はせず、画面には出し続ける（AI が確定させたら再読み込みで入れ替わる）
   function handOff(sel) {
     const before = JSON.parse(savedRules);
-    for (const m of ['all', 'pc', 'sp']) {
-      const now = (rules[m] || {})[sel];
+    for (const key of relatedKeys(sel)) for (const m of ['all', 'pc', 'sp']) {
+      const now = (rules[m] || {})[key];
       if (!now) continue;
-      const was = (before[m] || {})[sel];
-      handed[m][sel] = { ...(handed[m][sel] || {}), ...now };
-      if (was) rules[m][sel] = JSON.parse(JSON.stringify(was)); else delete rules[m][sel];
+      const was = (before[m] || {})[key];
+      handed[m][key] = { ...(handed[m][key] || {}), ...now };
+      if (was) rules[m][key] = JSON.parse(JSON.stringify(was)); else delete rules[m][key];
     }
     applyLive();
   }
@@ -3116,7 +3139,7 @@
     placeBands();
     selBox.querySelector('.tag').textContent = describe(selected);
     const r = boxRect(selected);
-    const cs = getComputedStyle(selected);
+    const cs = gcs(selected);
     const px = k => parseFloat(cs[k]) || 0;
     const [mt, mr, mb, ml] = SIDES.map(s => Math.max(0, px('margin' + s[0].toUpperCase() + s.slice(1))));
     const [pt, pr, pb, pl] = SIDES.map(s => px('padding' + s[0].toUpperCase() + s.slice(1)));
@@ -3130,7 +3153,7 @@
   const splitTop = str => { const out = []; let d = 0, cur = ''; for (const ch of str) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && d === 0) { out.push(cur.trim()); cur = ''; } else cur += ch; } if (cur.trim()) out.push(cur.trim()); return out; };
   // 要素の背景（computed）にある、縦向き linear-gradient の「色が切り替わる px の位置」を集める
   function hardStops(el) {
-    const bg = getComputedStyle(el).backgroundImage;
+    const bg = gcs(el).backgroundImage;
     if (!bg || !bg.includes('linear-gradient(')) return [];
     const out = [];
     for (const layer of splitTop(bg)) {
@@ -3163,14 +3186,14 @@
       if (sh.ownerNode && sh.ownerNode.id === '__dt-live') continue;
       try { walk(sh.cssRules); } catch {}
     }
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     for (const n of names) if (parseFloat(cs.getPropertyValue(n)) === px && /px\s*$/.test(cs.getPropertyValue(n).trim())) return n;
     return null;
   }
   // 帯の下端：縦向き linear-gradient（くっきり切り替わる境目がある層）の最後の帯が、下から何px手前で終わるか
   const colorOf = part => part.replace(/\s+(-?[\d.]+(px|%)|calc\(.*\))$/s, '');
   function bandBottomInfo(el) {
-    const bg = getComputedStyle(el).backgroundImage;
+    const bg = gcs(el).backgroundImage;
     if (!bg || !bg.includes('linear-gradient(')) return null;
     const tops = hardStops(el);
     if (!tops.length) return null;
@@ -3289,7 +3312,7 @@
   const isImgEl = el => el && /^(IMG|PICTURE|VIDEO|svg|CANVAS)$/.test(el.tagName);
   function placeHandles() {
     const el = selected;
-    const ok = el && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && (isImgEl(el) || getComputedStyle(el).display !== 'inline');
+    const ok = el && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && (isImgEl(el) || gcs(el).display !== 'inline');
     if (!ok) { rh.style.display = 'none'; return; }
     const r = boxRect(el);
     rh.classList.toggle('img', isImgEl(el));
@@ -3357,7 +3380,7 @@
         if (!st.fixed) {
           st.fixed = true;
           if (H) setProp('height', Math.round(st.h) + 'px', st.sel); else setProp('width', Math.round(st.w) + 'px', st.sel);
-          if (st.el.tagName === 'IMG' && getComputedStyle(st.el).objectFit === 'fill') setProp('object-fit', 'cover', st.sel);
+          if (st.el.tagName === 'IMG' && gcs(st.el).objectFit === 'fill') setProp('object-fit', 'cover', st.sel);
         }
       }
       if (H) { w = Math.max(16, Math.round(st.w + H * dx)); setProp('width', w + 'px', st.sel); }
@@ -3408,14 +3431,14 @@
   // ---------- トリミング：画像をダブルクリック → 枠はそのまま、中の写真だけをドラッグで動かす ----------
   // <img> は object-fit:cover ＋ object-position、背景画像の要素は background-position を変える。枠の大きさは四隅・辺で変えられる（中は切り取り）
   let cropping = null;
-  const hasBg = el => el && el.tagName !== 'IMG' && getComputedStyle(el).backgroundImage.includes('url(');
+  const hasBg = el => el && el.tagName !== 'IMG' && gcs(el).backgroundImage.includes('url(');
   const canCrop = el => el && (el.tagName === 'IMG' || hasBg(el));
   // クリックした所の要素：文字の無い覆い（リンクの枠・飾りの div など）に当たったときは、その下のいちばん手前の画像を選ぶ
   // pointer-events:none でクリックが素通りする「画像」と「自分の文字を持つ要素」（写真に重ねた名前など）の一覧
   function noPointer(doc) {
     const own = x => [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
     const list = [...doc.images];
-    for (const x of doc.body ? doc.body.querySelectorAll('*') : []) if (!MEDIA_TAGS.test(x.tagName) && own(x) && !hostEl.contains(x) && getComputedStyle(x).pointerEvents === 'none') list.push(x);
+    for (const x of doc.body ? doc.body.querySelectorAll('*') : []) if (!MEDIA_TAGS.test(x.tagName) && own(x) && !hostEl.contains(x) && gcs(x).pointerEvents === 'none') list.push(x);
     return list;
   }
   function pickAt(e) {
@@ -3423,10 +3446,10 @@
     if (!el || el.nodeType !== 1) return el;
     // pointer-events:none の画像は取れないので、その位置に見た目で重なっている画像（取れた要素より手前＝z-index が大きい、または同じなら後ろに書かれたもの）を優先して選ぶ（文字・写真の上に重ねた画像も）
     const doc = el.ownerDocument || document;
-    const zOf = x => { for (let n = x; n && n.nodeType === 1; n = n.parentElement) { const z = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(z)) return z; } return 0; };
+    const zOf = x => { for (let n = x; n && n.nodeType === 1; n = n.parentElement) { const z = parseInt(gcs(n).zIndex, 10); if (!isNaN(z)) return z; } return 0; };
     const ze = zOf(el);
     const over = noPointer(doc).filter(i => {
-      if (i === el || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') return false;
+      if (i === el || hostEl.contains(i) || gcs(i).pointerEvents !== 'none' || gcs(i).visibility === 'hidden') return false;
       const r = i.getBoundingClientRect();
       if (!(r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) return false;
       const zi = zOf(i);
@@ -3439,7 +3462,7 @@
     const m = stack.find(x => MEDIA_TAGS.test(x.tagName) || hasBg(x));
     if (m) return m.tagName === 'PICTURE' ? (m.querySelector('img') || m) : m;
     // pointer-events:none の画像は上の一覧に出ないので、その位置にある画像のうち後ろに書かれたもの（＝手前）を選ぶ
-    const hit = [...doc.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && getComputedStyle(i).visibility !== 'hidden'; });
+    const hit = [...doc.images].filter(i => { const r = i.getBoundingClientRect(); return r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && gcs(i).visibility !== 'hidden'; });
     return hit.length ? hit[hit.length - 1] : el;
   }
   // ⌘（Windows は Ctrl）＋クリック：その位置で重なっている要素を、いま選んでいるものの奥へ1つずつ選ぶ（いちばん奥まで行ったら手前に戻る）
@@ -3447,7 +3470,7 @@
   function stackAt(e) {
     const stack = document.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && !hostEl.contains(x) && x !== document.documentElement && x !== document.body);
     for (const i of noPointer(document)) {   // pointer-events:none の画像・文字は一覧に出ないので、DOM の順（後ろに書かれたほうが手前）で差し込む
-      if (stack.includes(i) || hostEl.contains(i) || getComputedStyle(i).pointerEvents !== 'none' || getComputedStyle(i).visibility === 'hidden') continue;
+      if (stack.includes(i) || hostEl.contains(i) || gcs(i).pointerEvents !== 'none' || gcs(i).visibility === 'hidden') continue;
       const r = i.getBoundingClientRect();
       if (!(r.width && r.height && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) continue;
       const at = stack.findIndex(x => x.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -3466,7 +3489,7 @@
   // 写真の拡大（トリミング中）。<img> は transform: translate(TX, TY) scale(k) ＋ clip-path で見える範囲を元の枠に保つ。いまの k・TX・TY は computed から読み戻す
   const zoomOf = el => {
     if (!el || el.tagName !== 'IMG') return null;
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     if (!/^inset\(/.test(cs.clipPath)) return null;
     const m = cs.transform.match(/^matrix\(\s*([-\d.e]+),\s*0,\s*0,\s*([-\d.e]+),\s*([-\d.e]+),\s*([-\d.e]+)\)$/);
     if (!m || Math.abs(m[1] - m[2]) > 1e-6 || +m[1] <= 1.0001) return null;
@@ -3490,7 +3513,7 @@
     const l = W / 2 - (W / 2 + tx) / k, rt = W / 2 + (W / 2 - tx) / k, t = H / 2 - (H / 2 + ty) / k, b = H / 2 + (H / 2 - ty) / k;
     setProp('transform', `translate(${tx}px, ${ty}px) scale(${k})`, sel);
     setProp('transform-origin', '50% 50%', sel);
-    const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;   // 角丸の写真は、拡大しても見た目の角丸が同じになるように（拡大前の半径 ÷ k）
+    const rad = parseFloat(gcs(el).borderTopLeftRadius) || 0;   // 角丸の写真は、拡大しても見た目の角丸が同じになるように（拡大前の半径 ÷ k）
     setProp('clip-path', `inset(${r1(t)}px ${r1(W - rt)}px ${r1(H - b)}px ${r1(l)}px${rad ? ` round ${r1(rad / k)}px` : ''})`, sel);
     return { k, tx, ty };
   }
@@ -3510,20 +3533,20 @@
   // 写真の拡大の共通の入り口（スライダー・ホイール・＋−キー）。いまの拡大・ずれは computed から読み戻す
   const bgImCache = new WeakMap();
   function bgImOf(el) {
-    const u = (getComputedStyle(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || '';
+    const u = (gcs(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1] || '';
     let im = bgImCache.get(el);
     if (!im || im._u !== u) { im = new Image(); im._u = u; im.src = u; bgImCache.set(el, im); }
     return im;
   }
   function zoomState(el) {
     if (el.tagName === 'IMG') { const z = zoomOf(el); return z || { k: 1, tx: 0, ty: 0 }; }
-    const c = { el, im: bgImOf(el) }, m = getComputedStyle(el).backgroundSize.match(/^([\d.]+)px/);
+    const c = { el, im: bgImOf(el) }, m = gcs(el).backgroundSize.match(/^([\d.]+)px/);
     if (m && c.im.naturalWidth) { const { nw, cv } = bgCoverSize(c); return { k: Math.min(ZMAX, Math.max(ZMIN, +m[1] / (nw * cv))), tx: 0, ty: 0 }; }
     return { k: 1, tx: 0, ty: 0 };
   }
   // 枠の大きさを今のままに固定してから cover にする（縦横比を崩して伸ばしていた画像も、切り取りに変わる）
   function ensureCover(el, sel) {
-    const cs = getComputedStyle(el);
+    const cs = gcs(el);
     if (el.tagName === 'IMG') {
       if (cs.objectFit !== 'cover') { const r = boxRect(el); setProp('width', Math.round(r.width) + 'px', sel); setProp('height', Math.round(r.height) + 'px', sel); setProp('object-fit', 'cover', sel); }
     } else if (cs.backgroundSize === 'auto' || cs.backgroundSize === 'auto auto') setProp('background-size', 'cover', sel);
@@ -3596,7 +3619,7 @@
     if (!cropping || e.button !== 0 || inPanel(e)) return;
     if (!cropping.el.contains(e.target)) { endCrop(); return; }
     e.preventDefault(); e.stopPropagation();
-    const el = cropping.el, cs = getComputedStyle(el), r = boxRect(el);
+    const el = cropping.el, cs = gcs(el), r = boxRect(el);
     if (cropping.isImg && cropping.k > 1.0001) {   // 拡大中の <img>：ドラッグで写真そのものを動かす（枠の外へは出ない）
       cropDrag = { mx: e.clientX, my: e.clientY, pan: true, tx: cropping.tx, ty: cropping.ty, moved: false };
       document.documentElement.style.cursor = 'grabbing';
@@ -3674,7 +3697,7 @@
       if (el === hostEl || hostEl.contains(el) || (skip && (skip === el || skip.contains(el))) || el.classList.contains('__dt-dropped')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < W || r.height < 8) continue;
-      const cs = getComputedStyle(el);
+      const cs = gcs(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || !opaque(cs)) continue;
       ys.push(r.top + scrollY, r.bottom + scrollY);
       for (const h of hardStops(el)) ys.push(r.top + scrollY + h.px);
@@ -3691,7 +3714,7 @@
       const isAnc = anc.has(el);
       const r = el.getBoundingClientRect();
       if (!isAnc && (r.width < W || r.bottom < top - 200 || r.top > bottom + 200)) continue;
-      const cs = getComputedStyle(el);
+      const cs = gcs(el);
       if (!isAnc && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
       const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
       if (!(pl > 0 || pr > 0)) continue;
@@ -3712,7 +3735,7 @@
       const rr = el.getBoundingClientRect();
       if (rr.width < 8 || rr.height < 8 || rr.width >= innerWidth - 2) continue;   // 画面いっぱいの区画などは相手にしない
       if (rr.bottom < r.top - 450 || rr.top > r.bottom + 450) continue;
-      const cs = getComputedStyle(el);
+      const cs = gcs(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
       const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
       if (!(MEDIA_TAGS.test(el.tagName) || own || isBox(el))) continue;
@@ -3963,14 +3986,14 @@
   }
   function showTbar(pv) {
     textActive = pv; tbar.replaceChildren();
-    const cs = getComputedStyle(pv);
+    const cs = gcs(pv);
     const size = h('input', { type: 'number', min: 8, max: 200, value: parseInt(cs.fontSize), title: '文字の大きさ（px）' });
     const col = h('input', { type: 'color', value: toHex(cs.color), title: '文字の色' });
     const bold = h('button', { class: +cs.fontWeight >= 600 ? 'on' : '', title: '太さ（太字／ふつう）' }, 'B');
     size.addEventListener('input', () => { pv.style.fontSize = (+size.value || 16) + 'px'; pv._changed(); placePvHandles(); });
     col.addEventListener('input', () => { pv.style.color = col.value; pv._changed(); });
     bold.addEventListener('mousedown', e => e.preventDefault());
-    bold.addEventListener('click', () => { pv.style.fontWeight = +getComputedStyle(pv).fontWeight >= 600 ? '400' : '700'; bold.classList.toggle('on', +getComputedStyle(pv).fontWeight >= 600); pv._changed(); });
+    bold.addEventListener('click', () => { pv.style.fontWeight = +gcs(pv).fontWeight >= 600 ? '400' : '700'; bold.classList.toggle('on', +gcs(pv).fontWeight >= 600); pv._changed(); });
     tbar.append(h('span', {}, '文字'), size, h('span', {}, 'px'), col, bold);
     placeTbar();
   }
@@ -3978,7 +4001,7 @@
     const t = document.elementFromPoint(x, y);
     const base = t && t.nodeType === 1 && t !== hostEl && !hostEl.contains(t) ? t : document.body;
     const box = base.closest('section,header,footer,main,article,[id]') || document.body;
-    const cs = getComputedStyle(base);
+    const cs = gcs(base);
     const pv = document.createElement('div');
     pv.className = '__dt-dropped __dt-text'; pv._text = true;
     pv.contentEditable = 'true'; pv.spellcheck = false;
@@ -3989,7 +4012,7 @@
     let curText = null, committed = false, before = null;
     const textOf = () => pv.innerText.replace(/\n+$/, '');
     const describeText = () => {
-      const b = box.getBoundingClientRect(), r = pv.getBoundingClientRect(), c = getComputedStyle(pv);
+      const b = box.getBoundingClientRect(), r = pv.getBoundingClientRect(), c = gcs(pv);
       const lines = textOf().replace(/\n/g, '⏎');
       return `の中（左から${Math.round(r.left - b.left)}px・上から${Math.round(r.top - b.top)}px、幅${Math.round(r.width)}px）に、文字「${lines}」を追加したい（文字${parseInt(c.fontSize)}px・色${toHex(c.color)}・太さ${c.fontWeight}、PC/SP共通）`;
     };
@@ -4077,7 +4100,7 @@
     e.preventDefault();   // 文字が選択されないように
     // パネルの指定が無いときは、ページ自身の CSS の translate から始める（0 から始めると、つかんだ瞬間に元の位置へ跳ぶ）
     const own = ruleFor(media, ctlSel).translate ?? (media !== 'all' ? ruleFor('all', ctlSel).translate : undefined);
-    const { x, y } = parseTranslate(own != null ? own : getComputedStyle(selected).translate);
+    const { x, y } = parseTranslate(own != null ? own : gcs(selected).translate);
     elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: boxRect(selected), el: selected };
   }, true);
   document.addEventListener('mousemove', e => {
@@ -4152,7 +4175,7 @@
     beforeMulti = isMulti() ? multiSel.slice() : [];
     if (el !== selected) pushSel();
     selected = el; scope = defaultScope(el); childTrail = []; multiSel = [];
-    media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
+    pvView = null; media = mediaForWidth();   // 今の画面幅に合わせて「PCだけ／SPだけ」を選んでおく
     // 選んでも選択モードは続ける（続けて別の要素を選び直せる）。終えるのは「選択モード」ボタン／V／何も選んでいないときの Esc
     hoverBox.style.display = 'none';
     tab = openReq && tab === 'requests' ? tab : 'element';
@@ -4323,7 +4346,7 @@
     { id: 'ip', name: 'iPad', key: 'pv-w2', def: 768, presets: [[768, 'iPad'], [820, 'iPad Air'], [1024, 'iPad Pro 11"']] },
   ];
   const pvEl = $('.pv'), pvDevs = $('.pvdevs');
-  let pvOpen = localStorage.getItem(LS + 'pv-open') === '1';
+  var pvOpen = localStorage.getItem(LS + 'pv-open') === '1';
   let pvShow = ['ph', 'ip', 'both'].includes(localStorage.getItem(LS + 'pv-show')) ? localStorage.getItem(LS + 'pv-show') : 'both';
   let pvSync = localStorage.getItem(LS + 'pv-sync') !== '0';
   let pvH = +localStorage.getItem(LS + 'pv-h') || 0;
@@ -4428,6 +4451,7 @@
     media = v.w >= bpv ? 'pc' : 'sp';
     hoverBox.style.display = 'none';
     tab = 'element';
+    pvView = { parentEl: mine, el, v, cls: media };
     renderAll(); updateBoxes();
     v.focusSel = currentSelector();   // 選んだ画面自身は、選び直しでスクロールさせない
     setStatus(`${v.name}画面（${v.w}px）で選びました。直すと${media === 'pc' ? 'PC' : 'SP'}だけに効きます（${describe(mine)}）`, 'ok');
@@ -4457,7 +4481,7 @@
       const el = findEl(doc, uniqueSelector(selected), pathOf(selected)); if (!el) return;
       media = v.w >= (+config.breakpoint || 768) ? 'pc' : 'sp';
       const own = ruleFor(media, ctlSel).translate ?? (media !== 'all' ? ruleFor('all', ctlSel).translate : undefined);
-      const t = parseTranslate(own != null ? own : getComputedStyle(el).translate);
+      const t = parseTranslate(own != null ? own : gcs(el).translate);
       pvMan = d.mode === 'move' ? { move: true, x: t.x, y: t.y, sel: ctlSel } : { kind: d.mode, st: resizeStart(el, 0, 0, { noSnap: true }) };
       return;
     }
@@ -4472,6 +4496,27 @@
       renderAll(); updateBoxes();
       setStatus(`${v.name}画面（${v.w}px）で${was.move ? '動かしました' : '大きさを変えました'}。${media === 'pc' ? 'PC' : 'SP'}だけに効きます。保存すると CSS に書き込みます`, 'ok');
     }
+  }
+  // 「SPだけ／PCだけ」に切り替えたとき、いまのページの幅ではその調整が見えないなら、スマホ・iPad の窓を自動で開いて同じ要素を選ぶ
+  function setMedia(k) {
+    media = k; renderAll();
+    if (k === 'all') return;
+    const mine = window.innerWidth >= bp() ? 'pc' : 'sp';
+    if (k === mine) return;
+    const bpv = +config.breakpoint || 768;
+    if (!pvOpen) { if (!pvShown().some(d => (d.w >= bpv ? 'pc' : 'sp') === k)) { pvShow = k === 'sp' ? 'ph' : 'ip'; pvSave(); } pvToggle(true); }
+    else if (!pvShown().some(d => (d.w >= bpv ? 'pc' : 'sp') === k)) { pvShow = k === 'sp' ? 'ph' : 'ip'; pvSave(); pvBuild(); pvLayout(); pvSend(); }
+    setStatus(`${k === 'sp' ? 'SP' : 'PC'}だけの調整は、右の${k === 'sp' ? 'スマホ' : 'iPad'}表示で確認できます`, 'ok');
+    const target = selected;
+    let n = 0;
+    const t = setInterval(() => {
+      const v = pvShown().find(d => d.loaded && d.frame && d.frame.contentDocument && (d.w >= bpv ? 'pc' : 'sp') === k);
+      if (v && target && target === selected && media === k) {
+        clearInterval(t);
+        const el = findEl(v.frame.contentDocument, uniqueSelector(target), pathOf(target));
+        if (el) { pvView = { parentEl: target, el, v, cls: k }; v.focusSel = null; renderAll(); updateBoxes(); }
+      } else if (++n > 40 || !target || target !== selected) clearInterval(t);
+    }, 250);
   }
   function pvFocus() {
     if (!pvOpen) return;
@@ -4489,7 +4534,7 @@
     let top = 0;
     for (const e of document.elementsFromPoint(x, 2)) {
       if (skip(e) || e === document.documentElement || e === document.body) continue;
-      const pos = getComputedStyle(e).position;
+      const pos = gcs(e).position;
       if (pos === 'fixed' || pos === 'sticky') top = Math.max(top, e.getBoundingClientRect().bottom);
     }
     const y = Math.min(Math.round(top) + 2, innerHeight - 1);
@@ -4519,7 +4564,7 @@
     }
   }
   function pvToggle(on = !pvOpen) {
-    pvOpen = on; localStorage.setItem(LS + 'pv-open', on ? '1' : '0');
+    pvOpen = on; if (!on) pvView = null; localStorage.setItem(LS + 'pv-open', on ? '1' : '0');
     $('.pvbtn').classList.toggle('on', on);
     pvEl.hidden = !on;
     if (on) { pvBuild(); pvLayout(); pvSend(); }
@@ -4578,7 +4623,7 @@
       rules = { all: {}, sp: {}, pc: {}, ...(s.rules || {}) };
       for (const t of tokens) { tokenValues[t.name] = t.value; }
       pageTokens = clone(tokenValues); savedTokens = clone(tokenValues); savedRules = JSON.stringify(rules);
-      media = mediaForWidth();
+      pvView = null; media = mediaForWidth();
       disableFileOverrides();
       applyPendingTexts();
       applyLive();
