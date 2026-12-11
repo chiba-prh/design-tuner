@@ -1656,27 +1656,76 @@
     setTranslate(x + dx, y + dy, sel);
   }
   // ---------- 重なり順（z-index）。position が static のままだと効かないので relative にする ----------
+  // 「見た目で重なっている相手」を調べて、その相手より後ろ／前になる値にする（兄弟の z-index だけ見ると、別の入れ物の中のカードや飾りの上に残ってしまう）
+  const isCtx = n => { const c = gcs(n); return (c.position !== 'static' && c.zIndex !== 'auto') || parseFloat(c.opacity) < 1 || c.transform !== 'none' || c.filter !== 'none' || c.isolation === 'isolate' || c.mixBlendMode !== 'normal' || /fixed|sticky/.test(c.position); };
+  const zNum = c => { const z = parseInt(c.zIndex, 10); return isNaN(z) ? 0 : z; };
+  function zPeers(el) {   // [{ lvl, what }]：重なっている相手の重なりの高さ（0＝位置指定あり・z-index なし、-0.5＝位置指定なしで何か描いているもの）
+    const r = el.getBoundingClientRect(), out = [];
+    const hit = b => Math.min(r.right, b.left + b.width) - Math.max(r.left, b.left) > 2 && Math.min(r.bottom, b.top + b.height) - Math.max(r.top, b.top) > 2;
+    const lca = P => { let a = P; while (a && !a.contains(el)) a = a.parentElement; return a; };
+    const movable = a => { for (let n = el; n && n !== a; n = n.parentElement) if (n !== el && isCtx(n)) return false; return true; };   // el より上に別の重なりの単位があると、el の z-index では動かせない
+    const lvlOf = (P, a) => {
+      let top = null;
+      for (let n = P; n && n !== a; n = n.parentElement) if (isCtx(n)) top = n;   // いちばん外側の「重なりの単位」
+      if (top) return zNum(gcs(top));
+      const c = gcs(P);
+      if (c.position !== 'static') return zNum(c);
+      return null;
+    };
+    const paints = (P, c) => /^(IMG|SVG|VIDEO|CANVAS|PICTURE|IFRAME)$/i.test(P.tagName) || (c.backgroundColor !== 'rgba(0, 0, 0, 0)' && c.backgroundColor !== 'transparent') || c.backgroundImage !== 'none' || ['Top', 'Left'].some(sd => parseFloat(c['border' + sd + 'Width']) > 0 && c['border' + sd + 'Style'] !== 'none') || [...P.childNodes].some(nd => nd.nodeType === 3 && nd.textContent.trim());
+    for (const P of document.body.querySelectorAll('*')) {
+      if (P === el || el.contains(P) || P.contains(el) || hostEl.contains(P) || SKIP_TAGS.test(P.tagName) || P.closest('.__dt-dropped')) continue;
+      const pc = gcs(P);
+      if (pc.display === 'none' || pc.visibility === 'hidden' || pc.opacity === '0') continue;
+      const a = lca(P);
+      if (!a || !movable(a)) continue;
+      const pr = P.getBoundingClientRect();
+      if (pr.width && pr.height && hit({ left: pr.left, top: pr.top, width: pr.width, height: pr.height })) {
+        const lv = lvlOf(P, a);
+        if (lv != null) out.push({ lvl: lv, what: P });
+        else if (paints(P, pc)) out.push({ lvl: -0.5, what: P });
+      }
+      for (const ps of ['::before', '::after']) {   // 飾り（矢印など）も相手にする
+        const c = gcs(P, ps);
+        if (c.content === 'none' || c.content === 'normal' || c.display === 'none' || !/absolute|fixed/.test(c.position)) continue;
+        const b = psBox(P, ps); if (!b || !hit(b)) continue;
+        const lv = lvlOf(P, a);
+        let top = null; for (let n = P; n && n !== a; n = n.parentElement) if (isCtx(n)) top = n;
+        out.push({ lvl: top ? zNum(gcs(top)) : zNum(c), what: P });
+      }
+    }
+    return out;
+  }
   function setZ(sel, mode) {
     const el = ctlEl;
     if (!el) return;
     const cs = gcs(el);
-    let z = parseInt(cs.zIndex); if (isNaN(z)) z = 0;
-    const others = [...(el.parentElement ? el.parentElement.children : [])].filter(x => x !== el)
-      .map(x => parseInt(gcs(x).zIndex)).filter(n => !isNaN(n));
-    if (mode === 'up') z += 1;
-    else if (mode === 'down') z -= 1;
-    else if (mode === 'top') z = Math.max(z, 0, ...others) + 1;
-    else if (mode === 'bottom') z = Math.min(z, 0, ...others) - 1;
+    const z = zNum(cs);
+    const lv = zPeers(el).map(x => x.lvl);
+    const below = n => Number.isInteger(n) ? n - 1 : Math.floor(n), above = n => Number.isInteger(n) ? n + 1 : Math.ceil(n);
+    let t;
+    if (lv.length) {
+      if (mode === 'bottom') t = Math.min(z, below(Math.min(...lv)));
+      else if (mode === 'top') t = Math.max(z, above(Math.max(...lv)));
+      else if (mode === 'down') { const r = lv.filter(n => n <= z); t = r.length ? below(Math.max(...r)) : z - 1; }
+      else { const r = lv.filter(n => n >= z); t = r.length ? above(Math.min(...r)) : z + 1; }
+    } else {
+      const others = [...(el.parentElement ? el.parentElement.children : [])].filter(x => x !== el).map(x => parseInt(gcs(x).zIndex)).filter(n => !isNaN(n));
+      t = mode === 'up' ? z + 1 : mode === 'down' ? z - 1 : mode === 'top' ? Math.max(z, 0, ...others) + 1 : Math.min(z, 0, ...others) - 1;
+    }
     if (cs.position === 'static') setProp('position', 'relative', sel);
-    setProp('z-index', String(z), sel);
-    setStatus(`重なり順を ${z} にしました（大きいほど前）。`, 'ok');
+    // マイナスにすると、重なりの単位（stacking context）が無いかぎり、入れ物の背景（セクションの色など）より後ろに隠れてしまう。入れ物に isolation:isolate を付けて、その中だけで後ろにする
+    const par = el.parentElement;
+    if (t < 0 && par && par !== document.body && par !== document.documentElement && !isCtx(par)) { try { setProp('isolation', 'isolate', uniqueSelector(par)); } catch {} }
+    setProp('z-index', String(t), sel);
+    setStatus(`重なり順を ${t} にしました（大きいほど前）。${lv.length ? '重なっている物を見て決めました。' : ''}`, 'ok');
     renderAll(); updateBoxes();
   }
   function zControl(sel) {
     const cur = ruleFor(media, sel)['z-index'];
     const shown = cur != null ? cur : (ctlEl ? gcs(ctlEl).zIndex : 'auto');
     const b = (label, mode, title) => h('button', { class: 'btn small', title, onclick: () => setZ(sel, mode) }, label);
-    const reset = h('button', { class: 'reset', title: '重なり順の調整を消す', onclick: () => { setProp('z-index', '', sel); if (ruleFor(media, sel).position === 'relative') setProp('position', '', sel); renderAll(); } }, '↺');
+    const reset = h('button', { class: 'reset', title: '重なり順の調整を消す', onclick: () => { setProp('z-index', '', sel); if (ruleFor(media, sel).position === 'relative') setProp('position', '', sel); try { const par = ctlEl && ctlEl.parentElement; if (par) { const ps = uniqueSelector(par); if (ruleFor(media, ps).isolation === 'isolate') setProp('isolation', '', ps); } } catch {} renderAll(); } }, '↺');
     return h('div', { class: 'ctl' + (cur != null ? ' changed' : '') },
       h('div', { class: 'lab', title: '大きいほど前に出ます' }, '重なり順', h('small', {}, `z-index：${shown}`)),
       h('div', { class: 'in', style: 'flex-wrap:wrap;gap:4px' },
@@ -1790,6 +1839,47 @@
         const c = cur(); if (!c.boxShadow || c.boxShadow === 'none') setProp('box-shadow', '0px 6px 18px rgba(0, 0, 0, 0.16)', sel);
       })));
   }
+  // ---------- 線の太さ（吹き出しの線など、細い線として使っている飾り ::before / ::after）。線の向きに合わせて height か width、枠線だけの線は border-*-width を変える ----------
+  const LINE_MAX = 12;
+  function lineInfo(el, ps) {
+    if (!el || !document.contains(el)) return null;
+    const cs = gcs(el, ps);
+    if (cs.content === 'none' || cs.content === 'normal' || cs.display === 'none') return null;
+    const none = c => c === 'rgba(0, 0, 0, 0)' || c === 'transparent';
+    const sides = ['top', 'right', 'bottom', 'left'].filter(sd => parseFloat(cs.getPropertyValue(`border-${sd}-width`)) > 0 && cs.getPropertyValue(`border-${sd}-style`) !== 'none');
+    if (sides.length && none(cs.backgroundColor) && cs.backgroundImage === 'none') return { props: sides.map(sd => `border-${sd}-width`), v: parseFloat(cs.getPropertyValue(`border-${sides[0]}-width`)) };
+    const w = parseFloat(cs.width), hh = parseFloat(cs.height);
+    if (!(w > 0) && !(hh > 0)) return null;
+    if (hh > 0 && hh <= 6 && w > 3 * hh) return { props: ['height'], v: hh };
+    if (w > 0 && w <= 6 && hh > 3 * w) return { props: ['width'], v: w };
+    return null;
+  }
+  const lineTwins = [];
+  function lineThickRow(label, targets) {   // targets: [{ psel, info }]
+    const own = media => targets.some(t => t.info.props.some(p => ruleFor(media, t.psel)[p] != null));
+    const row = h('div', { class: 'ctl' + (own(media) ? ' changed' : '') });
+    const i = h('input', { type: 'number', min: 0.5, max: LINE_MAX, step: 0.5, value: Math.round(targets[0].info.v * 100) / 100 });
+    i.addEventListener('input', () => {
+      const v = parseFloat(i.value); if (isNaN(v)) return;
+      const nv = Math.max(0.5, Math.min(LINE_MAX, v));
+      for (const t of targets) for (const p of t.info.props) setProp(p, nv + 'px', t.psel);
+      row.classList.add('changed'); updateBoxes();
+    });
+    const reset = h('button', { class: 'reset', title: '線の太さを元に戻す', onclick: () => { for (const t of targets) for (const p of t.info.props) setProp(p, '', t.psel); renderAll(); updateBoxes(); } }, '×');
+    row.append(h('div', { class: 'lab', title: '細い線として使っている飾りの太さ（線の向きに合わせて height か width、枠線の線なら枠線の太さ）' }, label, h('small', {}, targets[0].info.props[0])), h('div', { class: 'in shin' }, h('label', { class: 'shn' }, 'px', i)), reset);
+    return row;
+  }
+  function lineHostRow(sel, el) {   // 文字などを選んだとき：その ::before / ::after の線をまとめて
+    if (!el || isMulti()) return null;
+    const targets = [];
+    for (const ps of ['::before', '::after']) { const info = lineInfo(el, ps); if (info) targets.push({ psel: pseudoSel(sel, ps), info }); }
+    return targets.length ? lineThickRow('飾りの線の太さ', targets) : null;
+  }
+  function linePseudoRow(psel, host, ps) {
+    const info = lineInfo(host, ps);
+    return info ? lineThickRow('線の太さ', [{ psel, info }]) : null;
+  }
+
   // ---------- SVGの色（インラインSVG・<img src=*.svg>・図形の背景に使った .svg）。画像は「マスク」で形を残して色だけ変える ----------
   const SVG_SHAPES = 'path,circle,rect,ellipse,polygon,polyline,line';
   const SVG_MASK_KEYS = ['background-color', 'background-image', '-webkit-mask-image', 'mask-image', '-webkit-mask-repeat', 'mask-repeat', '-webkit-mask-position', 'mask-position', '-webkit-mask-size', 'mask-size', 'object-fit', 'object-position'];
@@ -2106,6 +2196,7 @@
     { const pg = parentGapRow(refEl); if (pg) main.append(pg); }   // 並んだ四角の1つを選んだときは、親の間隔（gap）を変える欄
     main.append(bgExtras(sel, refEl, true));
     main.append(markerBlock(sel, refEl, true));
+    { const lr = lineHostRow(sel, selected && !isMulti() ? selected : refEl); if (lr) main.append(lr); }
     main.append(shadowBlock(sel, refEl, true));   // 影が見えているときは、よく使うにも出す   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
@@ -2467,6 +2558,7 @@
     main.append(h('h4', { class: 'quick' }, `図形（${lab}）`), h('div', { class: 'hint', style: 'font-size:10px;word-break:break-all' }, psel));
     main.append(onoffRow(psel, host, ps));
     { const sr = svgColorRow(psel, host, ps); if (sr) main.append(sr); }
+    { const lr = linePseudoRow(psel, host, ps); if (lr) main.append(lr); }
     const b = psBox(host, ps), cs = getComputedStyle(host, ps), spec = psSpec(host, ps);
     const hidden = cs.display === 'none';
     const row = (name, ...kids) => h('div', { class: 'ctl' }, h('div', { class: 'lab' }, name), h('div', { class: 'in shin' }, ...kids));
@@ -3208,8 +3300,10 @@
       const tag = spacingOf(key, splitTop(sel).map(x => x.trim())) ? '（並びの間隔）' : /::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : key === sel ? '' : `${key} に `;   // 対象そのものが飾り（…::after）のときも、飾りの値だと分かるように
       for (const m of ['all', 'pc', 'sp']) {
         const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
+        let lineP = null; if (/::(before|after)$/.test(key)) { try { const ln = lineInfo(document.querySelector(key.replace(/::(before|after)$/, '')), key.match(/::(before|after)$/)[0]); if (ln) lineP = ln.props; } catch {} }
         const svgc = !!(now['mask-image'] || now['-webkit-mask-image']);
-        for (const k of Object.keys(now)) if (svgc && /^(-webkit-)?mask-(?!image)|^-webkit-mask-image$|^object-(fit|position)$/.test(k)) continue;
+        for (const k of Object.keys(now)) if (lineP && lineP.includes(k) && now[k] !== was[k]) parts.push(`${tag}（線の太さ）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+        else if (svgc && /^(-webkit-)?mask-(?!image)|^-webkit-mask-image$|^object-(fit|position)$/.test(k)) continue;
         else if (!k.startsWith('__') && now[k] !== was[k] && (k === 'fill' || k === 'stroke' || (svgc && k === 'background-color'))) parts.push(`${tag}（SVGの色）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
         else if (svgc && (k === 'mask-image' || k === 'background-image' && now[k] === 'none')) continue;
         else if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
