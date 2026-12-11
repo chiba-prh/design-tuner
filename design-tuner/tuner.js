@@ -387,12 +387,21 @@
     if (sp) css += `\n@media (max-width:${bp() - 1}px){${sp}}`;
     return css;
   }
+  // SVG の色（mask-image）の url は、tuner.css の置き場所からの相対で保存する。ページの中の <style>（ライブ）は基準がページなので、ここで絶対URLに直して出す
+  function cssBaseUrl() {
+    const t = '/' + String(config.overrides).replace(/^\.?\//, '');
+    let l = overridesLink;
+    if (!l) for (const x of document.querySelectorAll('link[rel="stylesheet"]')) { try { if (new URL(x.href, location.href).pathname.endsWith(t)) { l = x; break; } } catch {} }
+    if (l) return new URL(l.getAttribute('href'), document.baseURI).href;
+    return new URL(String(config.overrides).replace(/^\.?\//, ''), document.baseURI).href;   // 見つからないときは、ページと同じ階層に置く前提
+  }
+  const liveUrls = css => css.replace(/(mask-image:\s*url\(")([^"]+)("\))/g, (m, a, u, c) => { try { return a + new URL(u, cssBaseUrl()).href + c; } catch { return m; } });
   function applyLive() {
     if (!liveStyle) { liveStyle = document.createElement('style'); liveStyle.id = '__dt-live'; }
     if (!liveStyle.isConnected) document.body.append(liveStyle);
     const changed = Object.entries(tokenValues).filter(([n, v]) => pageTokens[n] !== v);
     const tokenCss = changed.length ? `:root{${changed.map(([n, v]) => `${n}:${v}`).join(';')}}\n` : '';
-    liveStyle.textContent = tokenCss + rulesCss(handed) + '\n' + rulesCss();
+    liveStyle.textContent = liveUrls(tokenCss + rulesCss(handed) + '\n' + rulesCss());
     // 使っている Google Fonts を読み込む
     const text = liveStyle.textContent;
     for (const f of fonts) {
@@ -1776,6 +1785,69 @@
         const c = cur(); if (!c.boxShadow || c.boxShadow === 'none') setProp('box-shadow', '0px 6px 18px rgba(0, 0, 0, 0.16)', sel);
       })));
   }
+  // ---------- SVGの色（インラインSVG・<img src=*.svg>・図形の背景に使った .svg）。画像は「マスク」で形を残して色だけ変える ----------
+  const SVG_SHAPES = 'path,circle,rect,ellipse,polygon,polyline,line';
+  const SVG_MASK_KEYS = ['background-color', 'background-image', '-webkit-mask-image', 'mask-image', '-webkit-mask-repeat', 'mask-repeat', '-webkit-mask-position', 'mask-position', '-webkit-mask-size', 'mask-size', 'object-fit', 'object-position'];
+  const svgUrlOf = v => { const m = String(v || '').match(/url\(["']?([^"')]+)["']?\)/); return m && /\.svg([?#]|$)/i.test(m[1]) ? m[1] : ''; };
+  const svgCssUrl = u => {   // tuner.css の置き場所からの相対パス（../assets/img/x.svg）。サブフォルダに置いても動く
+    try {
+      const abs = new URL(u, document.baseURI), base = new URL(cssBaseUrl());
+      if (abs.origin !== base.origin) return abs.href;
+      const a = base.pathname.split('/').slice(0, -1), b = abs.pathname.split('/');
+      let i = 0; while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+      return '../'.repeat(a.length - i) + b.slice(i).join('/') + abs.search;
+    } catch { return u; }
+  };
+  function svgColorRow(sel, el, ps = '') {
+    if (!el || isMulti() || !document.contains(el)) return null;
+    const own = ruleFor(media, sel);
+    const masked = !!(own['mask-image'] || own['-webkit-mask-image']);
+    const isImg = !ps && el.tagName === 'IMG';
+    const inline = !ps && !isImg && !!el.closest('svg');
+    let src = '';
+    if (masked) { src = svgUrlOf(own['mask-image'] || own['-webkit-mask-image']); try { src = new URL(src, cssBaseUrl()).href; } catch {} }
+    else if (ps) src = svgUrlOf(getComputedStyle(el, ps).backgroundImage);
+    else if (isImg) src = svgUrlOf(`url(${el.currentSrc || el.src})`);
+    if (!inline && !src) return null;
+    const cs = ps ? getComputedStyle(el, ps) : gcs(el);
+    const key = 'svgc' + ps;
+    delete bgTwins[key];
+    let targets = [], cur;
+    if (inline) {
+      const tag = el.tagName.toLowerCase();
+      if (/^(svg|g|use|symbol|defs)$/.test(tag)) targets = [...el.querySelectorAll(SVG_SHAPES)].slice(0, 60).map(d => ({ d, sel: uniqueSelector(d) }));
+      else targets = [{ d: el, sel }];
+      const t0 = targets.find(t => { const c = gcs(t.d); return (c.fill && c.fill !== 'none' && !c.fill.startsWith('url(')) || (c.stroke && c.stroke !== 'none' && !c.stroke.startsWith('url(')); });
+      if (!t0) return null;
+      const c0 = gcs(t0.d); cur = toHex(c0.fill && c0.fill !== 'none' ? c0.fill : c0.stroke);
+    } else cur = toHex(masked ? (own['background-color'] || cs.backgroundColor) : cs.color);
+    const apply = v => {
+      if (inline) {
+        for (const t of targets) { const c = gcs(t.d); if (c.fill && c.fill !== 'none' && !c.fill.startsWith('url(')) setProp('fill', v, t.sel); if (c.stroke && c.stroke !== 'none' && !c.stroke.startsWith('url(')) setProp('stroke', v, t.sel); }
+        return;
+      }
+      const u = `url("${svgCssUrl(src)}")`;
+      if (!masked && !(own['mask-image'])) {   // 初めて色を付けるとき、もとの置き方（大きさ・位置）をマスクに引き継ぐ
+        const sz = ps ? (['contain', 'cover', '100% 100%'].includes(cs.backgroundSize) ? cs.backgroundSize : 'contain') : (/^(contain|cover)$/.test(cs.objectFit) ? cs.objectFit : 'contain');
+        setProp('mask-size', sz, sel); setProp('-webkit-mask-size', sz, sel);
+        const pos = ps ? cs.backgroundPosition : 'center'; setProp('mask-position', pos, sel); setProp('-webkit-mask-position', pos, sel);
+        setProp('mask-repeat', 'no-repeat', sel); setProp('-webkit-mask-repeat', 'no-repeat', sel);
+        if (ps) setProp('background-image', 'none', sel); else { setProp('object-fit', 'none', sel); setProp('object-position', '-99999px 0', sel); }
+      }
+      setProp('mask-image', u, sel); setProp('-webkit-mask-image', u, sel);
+      setProp('background-color', v, sel);
+    };
+    const row = colorRow('SVGの色', inline ? 'fill / stroke' : 'mask + background-color', cur, apply, key);
+    row.querySelector('.lab').title = inline ? '図の塗り（fill）と線（stroke）をまとめて同じ色にします（なし のところは そのまま）' : '線画・単色のSVG画像の形はそのままに、色だけ変えます';
+    const changed = inline ? targets.some(t => ruleFor(media, t.sel).fill != null || ruleFor(media, t.sel).stroke != null) : masked;
+    row.classList.toggle('changed', changed);
+    row.append(h('button', { class: 'reset', title: 'SVGの色を元に戻す', onclick: () => {
+      if (inline) for (const t of targets) { setProp('fill', '', t.sel); setProp('stroke', '', t.sel); }
+      else for (const k of SVG_MASK_KEYS) setProp(k, '', sel);
+      renderAll(); updateBoxes();
+    } }, '×'));
+    return row;
+  }
   function parentGapRow(refEl) {
     if (refEl && !/flex|grid/.test(gcs(refEl).display) && [...refEl.children].filter(c => !SKIP_TAGS.test(c.tagName)).length >= 2) { const r = marginGapRow(refEl); if (r) return r; }
     const parent = refEl && refEl.parentElement;
@@ -2021,6 +2093,7 @@
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
     if (!ctx.group || true) main.append(onoffRow(sel, selected && !isMulti() ? selected : refEl));
+    { const sr = svgColorRow(sel, selected && !isMulti() ? selected : refEl); if (sr) main.append(sr); }
     for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
     if (hasBorder(selected && !isMulti() ? gcs(selected) : cs)) { main.append(propRow(PROPS.find(p => p.prop === 'border-color'))); main.append(propRow(PROPS.find(p => p.prop === 'border-width'))); }   // 枠線が見えている要素は、枠線の色・太さもすぐ出す
     if (/flex|grid/.test(cs.display)) main.append(propRow(PROPS.find(p => p.prop === 'gap')));   // 並べる入れ物なら、中の間隔もすぐ出す
@@ -2388,6 +2461,7 @@
     main.append(mediaSeg());
     main.append(h('h4', { class: 'quick' }, `図形（${lab}）`), h('div', { class: 'hint', style: 'font-size:10px;word-break:break-all' }, psel));
     main.append(onoffRow(psel, host, ps));
+    { const sr = svgColorRow(psel, host, ps); if (sr) main.append(sr); }
     const b = psBox(host, ps), cs = getComputedStyle(host, ps), spec = psSpec(host, ps);
     const hidden = cs.display === 'none';
     const row = (name, ...kids) => h('div', { class: 'ctl' }, h('div', { class: 'lab' }, name), h('div', { class: 'in shin' }, ...kids));
@@ -2417,10 +2491,11 @@
     op.addEventListener('input', () => { opv.textContent = op.value + '%'; setProp('opacity', String(op.value / 100), psel); });
     main.append(row('透明度', op, opv));
     main.append(row('重なり順', numIn('z-index', parseInt(cs.zIndex, 10) || 0, -100, 1000, 1, v => setProp('z-index', String(v), psel))));
-    if (/url\(/.test(cs.backgroundImage)) {
+    const svgMasked = !!ruleFor(media, psel)['mask-image'];
+    if (/url\(/.test(cs.backgroundImage) || svgMasked) {
       const bs = h('select', {}, ...[['contain', '全体を収める（contain）'], ['cover', '枠いっぱいに（cover）'], ['100% 100%', '枠に合わせて伸ばす']].map(([v2, l2]) => h('option', { value: v2 }, l2)));
-      const cur = cs.backgroundSize; bs.value = ['contain', 'cover', '100% 100%'].includes(cur) ? cur : 'contain';
-      bs.addEventListener('change', () => { setProp('background-size', bs.value, psel); updateBoxes(); });
+      const cur = svgMasked ? (ruleFor(media, psel)['mask-size'] || 'contain') : cs.backgroundSize; bs.value = ['contain', 'cover', '100% 100%'].includes(cur) ? cur : 'contain';
+      bs.addEventListener('change', () => { if (svgMasked) { setProp('mask-size', bs.value, psel); setProp('-webkit-mask-size', bs.value, psel); } else setProp('background-size', bs.value, psel); updateBoxes(); });
       main.append(h('div', { class: 'ctl' }, h('div', { class: 'lab' }, 'はみ出し方', h('small', {}, 'background-size')), h('div', { class: 'in' }, bs)));
     }
     const im = (cs.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/) || [])[1];
@@ -3112,6 +3187,7 @@
         const ks = splitTop(key).map(x => x.trim());
         if (key === sel || ks.some(k => parts.some(p => k === p || k === p + '::before' || k === p + '::after'))) out.add(key);
         else if (spacingOf(key, parts)) out.add(key);
+        else if (selected && Object.keys(r).some(k => /^(fill|stroke|mask-image|-webkit-mask-image)$/.test(k)) && (() => { try { return selected.contains(document.querySelector(key)); } catch { return false; } })()) out.add(key);   // SVGの色（中の図形に書いた指定も）
         else if (Object.keys(r).some(k => k.startsWith('--') && r[k] !== ((before[m] || {})[key] || {})[k])) out.add(key);
       }
     }
@@ -3127,7 +3203,11 @@
       const tag = spacingOf(key, splitTop(sel).map(x => x.trim())) ? '（並びの間隔）' : /::before$/.test(key) ? '（前の飾り）' : /::after$/.test(key) ? '（後ろの飾り）' : key === sel ? '' : `${key} に `;   // 対象そのものが飾り（…::after）のときも、飾りの値だと分かるように
       for (const m of ['all', 'pc', 'sp']) {
         const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
-        for (const k of Object.keys(now)) if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+        const svgc = !!(now['mask-image'] || now['-webkit-mask-image']);
+        for (const k of Object.keys(now)) if (svgc && /^(-webkit-)?mask-(?!image)|^-webkit-mask-image$|^object-(fit|position)$/.test(k)) continue;
+        else if (!k.startsWith('__') && now[k] !== was[k] && (k === 'fill' || k === 'stroke' || (svgc && k === 'background-color'))) parts.push(`${tag}（SVGの色）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+        else if (svgc && (k === 'mask-image' || k === 'background-image' && now[k] === 'none')) continue;
+        else if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
       }
     }
     return parts.length ? `
