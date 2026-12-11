@@ -309,6 +309,7 @@
     return `${kindOf(sec)}${name ? `「${name.length > 20 ? name.slice(0, 20) + '…' : name}」` : ''}の中`;
   }
   const describeSel = sel => { try { const el = document.querySelector(sel); return el ? describe(el) : '（このページには見つかりません）'; } catch { return sel; } };
+  let reorderOn = false;     // 「ドラッグで並べ替え」のスイッチ
   let multiSel = [];         // 範囲選択で選んだ要素（scope = 'multi'）
   const isMulti = () => scope === 'multi' && multiSel.length > 0;
   const multiSelector = () => multiSel.filter(e => document.contains(e)).map(uniqueSelector).join(', ');
@@ -447,7 +448,7 @@
     <div class="bands"></div>
     <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
     <div class="dphs"></div><div class="box drop"><span class="tag"></span></div>
-    <div class="guide gv"></div><div class="guide gh"></div>
+    <div class="guide gv"></div><div class="guide gh"></div><div class="guide insbar"></div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
     <div class="cmodal" hidden><div class="cbox" role="dialog" aria-modal="true">
@@ -773,6 +774,7 @@
     .tbar input[type=number]{width:54px}.tbar input[type=color]{width:26px;height:22px;padding:0;border:0;background:none}.tbar button.on{background:#1f6feb;color:#fff}
     .guide{position:fixed;pointer-events:none;display:none;background:#f0379a;z-index:3}
     .guide.gv{width:1px}.guide.gh{height:1px}
+    .guide.insbar{background:#8250df;box-shadow:0 0 0 1px #fff;border-radius:2px;z-index:5}
     .box.drop{border:2px dashed #8250df;background:rgba(130,80,223,.08)}
     .box.drop .tag{position:absolute;left:-2px;top:-22px;background:#8250df;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
@@ -2197,6 +2199,7 @@
     main.append(bgExtras(sel, refEl, true));
     main.append(markerBlock(sel, refEl, true));
     { const lr = lineHostRow(sel, selected && !isMulti() ? selected : refEl); if (lr) main.append(lr); }
+    { const ro = reorderRow(); if (ro) main.append(ro); }
     main.append(shadowBlock(sel, refEl, true));   // 影が見えているときは、よく使うにも出す   // 背景がグラデーション・飾り（::before/::after）のときだけ、よく使うにも出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
@@ -3284,6 +3287,7 @@
         const ks = splitTop(key).map(x => x.trim());
         if (key === sel || ks.some(k => parts.some(p => k === p || k === p + '::before' || k === p + '::after'))) out.add(key);
         else if (spacingOf(key, parts)) out.add(key);
+        else if (selected && r.order != null && (() => { try { const e = document.querySelector(key); return e && e.parentElement === selected.parentElement; } catch { return false; } })()) out.add(key);   // 並び順（兄弟みんなの order）
         else if (selected && Object.keys(r).some(k => /^(fill|stroke|mask-image|-webkit-mask-image)$/.test(k)) && (() => { try { return selected.contains(document.querySelector(key)); } catch { return false; } })()) out.add(key);   // SVGの色（中の図形に書いた指定も）
         else if (Object.keys(r).some(k => k.startsWith('--') && r[k] !== ((before[m] || {})[key] || {})[k])) out.add(key);
       }
@@ -3302,7 +3306,8 @@
         const now = (rules[m] || {})[key] || {}, was = (before[m] || {})[key] || {};
         let lineP = null; if (/::(before|after)$/.test(key)) { try { const ln = lineInfo(document.querySelector(key.replace(/::(before|after)$/, '')), key.match(/::(before|after)$/)[0]); if (ln) lineP = ln.props; } catch {} }
         const svgc = !!(now['mask-image'] || now['-webkit-mask-image']);
-        for (const k of Object.keys(now)) if (lineP && lineP.includes(k) && now[k] !== was[k]) parts.push(`${tag}（線の太さ）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+        for (const k of Object.keys(now)) if (k === 'order' && now[k] !== was[k]) { let from = '?'; try { const e = document.querySelector(key); from = String(orderKids(e.parentElement).indexOf(e) + 1); } catch {} if (from !== String((parseInt(now[k], 10) || 0) + 1)) parts.push(`${tag}（並び順）${from}番目→${(parseInt(now[k], 10) || 0) + 1}番目${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`); }
+        else if (lineP && lineP.includes(k) && now[k] !== was[k]) parts.push(`${tag}（線の太さ）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
         else if (svgc && /^(-webkit-)?mask-(?!image)|^-webkit-mask-image$|^object-(fit|position)$/.test(k)) continue;
         else if (!k.startsWith('__') && now[k] !== was[k] && (k === 'fill' || k === 'stroke' || (svgc && k === 'background-color'))) parts.push(`${tag}（SVGの色）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
         else if (svgc && (k === 'mask-image' || k === 'background-image' && now[k] === 'none')) continue;
@@ -4732,6 +4737,133 @@
     if (!on) hoverBox.style.display = 'none';
     document.documentElement.style.cursor = on ? 'crosshair' : '';
   }
+  // ---------- 並べ替え（カードなど、兄弟の順番）。flex／grid の親は CSS の order（画面幅ごとに変えられる）、ふつうのブロックは HTML の順番を入れ替える ----------
+  const orderKids = P => [...P.children].filter(c => c !== hostEl && !SKIP_TAGS.test(c.tagName) && !c.closest('.__dt-dropped') && (() => { const c2 = gcs(c); return c2.display !== 'none' && !/absolute|fixed/.test(c2.position); })());
+  const isFlexGrid = P => /^(inline-)?(flex|grid)$/.test(gcs(P).display);
+  const seqOf = (kids, flex) => kids.map((k, i) => ({ k, i, o: flex ? (parseInt(gcs(k).order, 10) || 0) : 0 })).sort((a, b) => a.o - b.o || a.i - b.i).map(x => x.k);
+  function reorderCtx() {
+    if (psOk() || tab !== 'element' || !selected) return null;
+    const els = isMulti() ? multiSel.slice() : [selected];
+    const P = els[0] && els[0].parentElement;
+    if (!P || P === document.body || P === document.documentElement || hostEl.contains(P) || els.some(e => e.parentElement !== P)) return null;
+    const kids = orderKids(P);
+    if (!els.every(e => kids.includes(e)) || kids.filter(c => c.tagName === els[0].tagName).length < 2) return null;
+    return { P, els, kids, flex: isFlexGrid(P) };
+  }
+  function bodyPath(P) { const out = []; for (let n = P; n && n !== document.body; n = n.parentElement) { if (!n.parentElement) return null; out.unshift([...n.parentElement.children].indexOf(n)); } return out; }
+  function moveInDom(P, from, to) {   // 子どうしのあいだの空白などはそのままに、要素だけ入れ替える
+    const ph = from.map(c => { const m = document.createComment(''); c.replaceWith(m); return m; });
+    ph.forEach((m, i) => m.replaceWith(to[i]));
+  }
+  async function reorderHtmlCall(P, all, perm) {
+    try {
+      const res = await fetch(API + '/__tuner/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        author: authorInput.value.trim(), page: pagePath(), selector: uniqueSelector(P), parentPath: bodyPath(P), parentTag: P.tagName, tags: all.map(c => c.tagName), perm }) });
+      return !!(await res.json()).applied;
+    } catch { return false; }
+  }
+  function applyReorder(ctx, newSeq) {   // newSeq：kids を新しい順に並べたもの
+    const { P, kids, flex } = ctx;
+    const cur = seqOf(kids, flex);
+    if (cur.every((k, i) => k === newSeq[i])) return;
+    const fromPos = cur.indexOf(ctx.els[0]) + 1, toPos = newSeq.indexOf(ctx.els[0]) + 1;
+    if (flex) {   // CSS の order
+      newSeq.forEach((k, i) => setProp('order', String(i), uniqueSelector(k)));
+      setStatus(`並び順を ${fromPos}番目→${toPos}番目 にしました（${media === 'all' ? 'すべての画面幅' : media === 'pc' ? 'PCだけ' : 'SPだけ'}）。`, 'ok');
+      renderAll(); updateBoxes();
+      return;
+    }
+    const all = [...P.children];
+    const slots = all.map((c, i) => kids.includes(c) ? i : -1).filter(i => i >= 0);
+    const newAll = all.slice(); slots.forEach((slot, j) => { newAll[slot] = newSeq[j]; });
+    const perm = newAll.map(c => all.indexOf(c));
+    const inv = []; perm.forEach((p, i) => { inv[p] = i; });
+    moveInDom(P, all, newAll);
+    let applied = false;
+    const ask = $('.asktext');
+    const before = { ask: ask.value, refs: chatRefs.slice(), refSeq };
+    pushAction(() => {   // Ctrl+Z
+      moveInDom(P, newAll, all);
+      if (applied) reorderHtmlCall(P, newAll.map(c => c), inv); else { ask.value = before.ask; chatRefs = before.refs.slice(); refSeq = before.refSeq; renderChatRefs(); }
+      setStatus('並べ替えを元に戻しました。', 'ok');
+    }, () => {
+      moveInDom(P, all, newAll);
+      if (applied) reorderHtmlCall(P, all, perm);
+      setStatus('並べ替えをやり直しました。', 'ok');
+    });
+    reorderHtmlCall(P, all, perm).then(ok => {
+      applied = ok;
+      if (ok) setStatus(`並び順を ${fromPos}番目→${toPos}番目 にしました。HTML の順番を入れ替えて書き込みました。Ctrl+Z で元に戻せます。`, 'ok');
+      else {
+        if (ctx.els.length > 1) addChatRefMany(ctx.els, true); else addChatRef(ctx.els[0], false, true);
+        insertAtCaret($('.asktext'), `を、並びの ${fromPos}番目から ${toPos}番目に移したい（HTML の順番を入れ替える）`);
+        setStatus('画面の並びは入れ替えました。HTML の作りが複雑なので、指示欄の内容を確かめて「AI に送る」を押してください。', 'ok');
+      }
+    });
+  }
+  function moveSetStep(ctx, dir) {
+    const seq = seqOf(ctx.kids, ctx.flex), set = new Set(ctx.els);
+    if (dir < 0) { for (let i = 1; i < seq.length; i++) if (set.has(seq[i]) && !set.has(seq[i - 1])) [seq[i - 1], seq[i]] = [seq[i], seq[i - 1]]; }
+    else { for (let i = seq.length - 2; i >= 0; i--) if (set.has(seq[i]) && !set.has(seq[i + 1])) [seq[i + 1], seq[i]] = [seq[i], seq[i + 1]]; }
+    applyReorder(ctx, seq);
+  }
+  function reorderRow() {
+    const ctx = reorderCtx();
+    if (!ctx) return null;
+    const note = ctx.flex ? 'CSS の order で並べ替えます（PC・スマホで別々にできます）' : 'HTML の順番を入れ替えます';
+    return h('div', { class: 'ctl' }, h('div', { class: 'lab', title: note }, '並べ替え', h('small', {}, ctx.flex ? 'order' : 'HTML')),
+      h('div', { class: 'in', style: 'flex-wrap:wrap;gap:4px' },
+        h('button', { class: 'btn small', title: '1つ前へ（見た目の並びで）', onclick: () => moveSetStep(ctx, -1) }, '← 前へ'),
+        h('button', { class: 'btn small', title: '1つ後ろへ', onclick: () => moveSetStep(ctx, 1) }, '後ろへ →'),
+        h('button', { class: 'btn small' + (reorderOn ? ' on' : ''), title: `ONの間は、カードをドラッグして好きな所に入れられます（Escで取り消し）。${note}`, onclick: () => { reorderOn = !reorderOn; renderAll(); } }, 'ドラッグで並べ替え')));
+  }
+  let roDrag = null;
+  const roBar = $('.insbar');
+  function roSlot(e) {
+    const { ctx, set } = roDrag;
+    const seq = seqOf(ctx.kids.filter(k => !set.includes(k)), ctx.flex);
+    let best = null;
+    for (const k of seq) {
+      const r = k.getBoundingClientRect();
+      const d = Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom));
+      if (!best || d < best.d) best = { k, r, d };
+    }
+    if (!best) return null;
+    const nx = (e.clientX - (best.r.left + best.r.width / 2)) / (best.r.width || 1), ny = (e.clientY - (best.r.top + best.r.height / 2)) / (best.r.height || 1);
+    const horiz = Math.abs(nx) >= Math.abs(ny), after = horiz ? nx > 0 : ny > 0;
+    return { seq, idx: seq.indexOf(best.k) + (after ? 1 : 0), r: best.r, horiz, after };
+  }
+  function roEnd() { roDrag = null; roBar.style.display = 'none'; document.documentElement.style.cursor = ''; }
+  document.addEventListener('mousedown', e => {
+    if (!reorderOn || e.button !== 0 || inPanel(e) || editing || cropping || groupAdding || rangeMode || textMode || pickingForChat) return;
+    const ctx = reorderCtx(); if (!ctx) return;
+    const t = ctx.kids.find(k => k.contains(e.target) || inNoPointerBox(k, e));
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    roDrag = { ctx, set: ctx.els.includes(t) ? ctx.els : [t], mx: e.clientX, my: e.clientY, moved: false, slot: null };
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!roDrag) return;
+    if (!roDrag.moved && Math.hypot(e.clientX - roDrag.mx, e.clientY - roDrag.my) < 4) return;
+    roDrag.moved = true; e.preventDefault(); e.stopPropagation(); hoverBox.style.display = 'none';
+    document.documentElement.style.cursor = 'grabbing';
+    const sl = roSlot(e); roDrag.slot = sl;
+    if (!sl) { roBar.style.display = 'none'; return; }
+    const r = sl.r, g = 3;
+    if (sl.horiz) Object.assign(roBar.style, { display: 'block', width: '4px', height: r.height + 'px', left: (sl.after ? r.right + g : r.left - g - 4) + 'px', top: r.top + 'px' });
+    else Object.assign(roBar.style, { display: 'block', height: '4px', width: r.width + 'px', top: (sl.after ? r.bottom + g : r.top - g - 4) + 'px', left: r.left + 'px' });
+  }, true);
+  document.addEventListener('mouseup', e => {
+    if (!roDrag) return;
+    const d = roDrag, sl = d.slot; roEnd();
+    if (!d.moved) return;
+    suppressClick = true; e.preventDefault(); e.stopPropagation();
+    if (!sl) return;
+    const ordered = seqOf(d.ctx.kids, d.ctx.flex).filter(k => d.set.includes(k));   // いっしょに動かすものは、いまの並びの順のまま
+    const seq = sl.seq.slice(); seq.splice(sl.idx, 0, ...ordered);
+    applyReorder(d.ctx, seq);
+  }, true);
+  document.addEventListener('keydown', e => { if (roDrag && e.key === 'Escape') { if (roDrag.moved) suppressClick = true; e.preventDefault(); e.stopPropagation(); roEnd(); } }, true);
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
   // 範囲選択・要素の移動・選択モード中は、画像や文字をブラウザが「つかんで運ぶ」動きを止める

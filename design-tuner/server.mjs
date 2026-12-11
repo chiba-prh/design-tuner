@@ -423,6 +423,66 @@ async function readRaw(req, limit) {
   return Buffer.concat(chunks);
 }
 
+// ---------- 並べ替え用：HTML ソースの要素の開始・終了の位置を調べる（コメント・script・style を飛ばし、閉じタグの省略は扱わない） ----------
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+const RAW_TAGS = new Set(['script', 'style', 'textarea', 'title']);
+function parseElements(src) {
+  const root = { tag: '#root', children: [], start: 0, end: src.length, closed: true };
+  const stack = [root];
+  let i = 0;
+  const closeRe = /<\/([a-zA-Z][^\s>/]*)\s*>/y;
+  const openRe = /<([a-zA-Z][^\s>/]*)/y;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) break;
+    i = lt;
+    if (src.startsWith('<!--', i)) { const e = src.indexOf('-->', i + 4); i = e < 0 ? src.length : e + 3; continue; }
+    if (src[i + 1] === '!' || src[i + 1] === '?') { const e = src.indexOf('>', i); i = e < 0 ? src.length : e + 1; continue; }
+    if (src[i + 1] === '/') {
+      closeRe.lastIndex = i; const m = closeRe.exec(src);
+      if (!m) { i++; continue; }
+      const name = m[1].toLowerCase();
+      let k = stack.length - 1; while (k > 0 && stack[k].tag !== name) k--;
+      if (k > 0) { stack[k].end = i + m[0].length; stack[k].closed = true; stack.length = k; }   // 途中で閉じられていない要素（k より上）は closed のまま付けない
+      i += m[0].length; continue;
+    }
+    openRe.lastIndex = i; const m = openRe.exec(src);
+    if (!m) { i++; continue; }
+    let j = i + m[0].length, q = null;
+    for (; j < src.length; j++) { const c = src[j]; if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; }
+    const tagEnd = j + 1, name = m[1].toLowerCase();
+    const node = { tag: name, start: i, end: tagEnd, children: [], closed: false };
+    stack[stack.length - 1].children.push(node);
+    if (VOID_TAGS.has(name) || src[j - 1] === '/') { node.closed = true; i = tagEnd; continue; }
+    if (RAW_TAGS.has(name)) {
+      const re = new RegExp('</' + name + '\\s*>', 'i'), rest = src.slice(tagEnd), mm = re.exec(rest);
+      node.end = mm ? tagEnd + mm.index + mm[0].length : src.length; node.closed = !!mm; i = node.end; continue;
+    }
+    stack.push(node); i = tagEnd;
+  }
+  return root;
+}
+// body の子から数えた道すじ（要素の番号）で親を探し、子の並びを perm（新しい位置 → 元の番号）の順に入れ替えた HTML を返す。見つからない・つじつまが合わないときは null
+function reorderHtml(src, pathIdx, parentTag, tags, perm) {
+  const root = parseElements(src);
+  const find = (n, tag) => { for (const c of n.children) { if (c.tag === tag) return c; const r = find(c, tag); if (r) return r; } return null; };
+  let node = find(root, 'body');
+  if (!node) return null;
+  for (const idx of pathIdx) { node = node.children[idx]; if (!node) return null; }
+  const kids = node.children;
+  if (node.tag !== parentTag || !node.closed || kids.length !== tags.length || kids.length !== perm.length) return null;
+  if (kids.some((c, i) => c.tag !== tags[i] || !c.closed)) return null;
+  if (new Set(perm).size !== perm.length || perm.some(p => !Number.isInteger(p) || p < 0 || p >= kids.length)) return null;
+  const from = kids[0].start, to = kids[kids.length - 1].end;
+  let out = '';
+  for (let i = 0; i < kids.length; i++) {
+    const k = kids[perm[i]];
+    out += src.slice(k.start, k.end);
+    if (i < kids.length - 1) out += src.slice(kids[i].end, kids[i + 1].start);   // 子と子のあいだ（空白・改行）はそのまま
+  }
+  return src.slice(0, from) + out + src.slice(to);
+}
+
 async function handleApi(req, res, pathname) {
   const config = await loadConfig();
   const fonts = await loadFonts();
@@ -517,6 +577,29 @@ async function handleApi(req, res, pathname) {
     list.push({ at: new Date().toISOString(), author: b.author || '', page, type: 'image', target: b.selector || '', from: oldSrc, to: newSrc, applied: true });
     await writeJson(logPath, list);
     console.log(`[画像] ${b.author || ''}さん: ${oldSrc} → ${newSrc}（${page}）`);
+    return send(res, 200, { applied: true });
+  }
+  // 並べ替え（ブロックの並び）：HTML の子要素の順番を入れ替える。見つけられないとき・つじつまが合わないときは applied:false → パネルが AI への指示にする
+  if (pathname === '/__tuner/reorder' && req.method === 'POST') {
+    const b = await readBody(req);
+    const page = String(b.page || '/index.html');
+    let file;
+    try { file = path.join(ROOT, decodeURIComponent(page)); } catch { return send(res, 400, { error: 'bad page' }); }
+    if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return send(res, 400, { error: 'bad page' });
+    if (!Array.isArray(b.parentPath) || !Array.isArray(b.tags) || !Array.isArray(b.perm)) return send(res, 200, { applied: false });
+    const html = await readText(file);
+    if (html == null) return send(res, 200, { applied: false });
+    const out = reorderHtml(html, b.parentPath, String(b.parentTag || '').toLowerCase(), b.tags.map(x => String(x).toLowerCase()), b.perm);
+    if (out == null) return send(res, 200, { applied: false });
+    if (out !== html) {
+      await backup(file);
+      await fsp.writeFile(file, out, 'utf8');
+      const logPath = path.join(DATA_DIR, 'changes.json');
+      const list = await readJson(logPath, []);
+      list.push({ at: new Date().toISOString(), author: b.author || '', page, type: 'order', target: b.selector || '', from: b.perm.map((_, i) => i).join(','), to: b.perm.join(','), applied: true });
+      await writeJson(logPath, list);
+      console.log(`[並べ替え] ${b.author || ''}さん: ${b.selector || ''} の子の順番を入れ替え（${page}）`);
+    }
     return send(res, 200, { applied: true });
   }
   if (pathname === '/__tuner/text' && req.method === 'POST') {
