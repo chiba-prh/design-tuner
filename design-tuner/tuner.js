@@ -418,6 +418,16 @@
   hostEl.id = '__dt-host';
   hostEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
   const shadow = hostEl.attachShadow({ mode: 'open' });
+  // 入力欄（AI への指示など）で Esc を2回続けて押すと、入力欄から抜ける（ショートカットのキーがまた効くように）。変換中の Esc は数えない
+  let escAt = 0;
+  shadow.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+    const a = shadow.activeElement;
+    if (!a || !(/^(INPUT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) { escAt = 0; return; }
+    const now = Date.now();
+    if (now - escAt < 1000) { e.preventDefault(); e.stopPropagation(); escAt = 0; a.blur(); try { window.focus(); } catch {} setStatus('入力欄から抜けました。キーのショートカットが使えます。', 'ok'); }
+    else escAt = now;
+  }, true);
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
     <div class="gboxes"></div>
     <div class="rboxes"></div>
