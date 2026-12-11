@@ -1234,13 +1234,15 @@
     const n = isMulti() ? multiSel.length : g ? g.members.length : 0;
     const what = g ? `グループ「${g.name}」の${n}個` : n ? `${n}個` : '選んだ要素';
     pushHistory();
-    const r = rules[media][sel] = rules[media][sel] || {};
+    // 消すのは、PC・SP・タブレットのどの画面幅でも一律（「PCだけ」などの切り替えに関係なく、共通のルールに書く）
+    for (const m of ['pc', 'sp']) if (rules[m][sel] && rules[m][sel].display) { delete rules[m][sel].display; if (!Object.keys(rules[m][sel]).length) delete rules[m][sel]; }
+    const r = rules.all[sel] = rules.all[sel] || {};
     r.display = 'none';
     r.__del = { at: new Date().toISOString() };
     if (g) r.__group = g.name;
     applyLive();
     clearSelection(true);   // 消えた要素に枠が残らないように選択を外す（戻す操作は上の1回分）
-    setStatus(`${what}を消しました（⌘Z で戻せます）`, 'ok');
+    setStatus(`${what}を消しました（どの画面幅でも消えます。⌘Z で戻せます）`, 'ok');
     return true;
   }
   // 選択を外す。選んだときに指示欄へ入った【…】の印と紫の枠もまとめて外す（自分で書いた文字は残す）
