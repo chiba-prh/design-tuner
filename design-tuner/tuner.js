@@ -1475,6 +1475,8 @@
     if (!Object.keys(r).some(k => !k.startsWith('__'))) delete bucket[sel];
     applyLive();
     if (WIDTH_PROPS.includes(prop)) widenFor(sel);
+    // 拡大した写真（clip-path で切り取り中）の角丸を変えたら、切り取りの角も合わせる
+    if (/^border(-[a-z]+)*-radius$/.test(prop)) { let el = null; try { el = document.querySelector(sel); } catch {} const z = el && zoomOf(el); if (z) setImgZoom(el, sel, z.k, z.tx, z.ty); }
   }
 
   // ---------- 幅を広げたとき、効かない原因（自分の最大幅・狭い親）も自動で広げる ----------
@@ -1670,7 +1672,7 @@
     // よく使うもの（下のまとまりにも同じ項目があります）。画像などは文字の項目を除き、幅・高さ
     const noText = isNoText(refEl);
     main.append(h('h4', { class: 'quick' }, 'よく使う'));
-    for (const name of noText ? ['width', 'height'] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));
+    for (const name of noText ? ['width', 'height', ...(MEDIA_TAGS.test(refEl.tagName) || hasBg(refEl) ? ['border-radius'] : [])] : QUICK) main.append(propRow(PROPS.find(p => p.prop === name)));   // 写真は角丸もすぐ出す
     if (!ctx.group && !isMulti() && canCrop(refEl)) main.append(zoomControl(sel, refEl));
     main.append(flipControl(sel));
     main.append(rotateControl(sel));
