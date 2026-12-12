@@ -1671,7 +1671,7 @@
     }
   }
   function moveBy(dx, dy) {
-    const sel = ctlSel;
+    const sel = dragSelector();
     if (!sel) return;
     const { x, y } = parseTranslate(ruleFor(media, sel).translate);
     setTranslate(x + dx, y + dy, sel);
@@ -4930,14 +4930,17 @@
   // pointer-events:none の画像（飾り）は、押しても e.target にならない。選んでいる要素の枠の中を押したときは、その要素を押したものとして扱う
   const inNoPointerBox = (el, e) => { if (!el || !e || e.clientX == null || el.nodeType !== 1 || gcs(el).pointerEvents !== 'none') return false; const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
   const inSelection = (t, e) => isMulti() ? multiSel.some(el => el.contains(t) || inNoPointerBox(el, e)) : (selected && (selected.contains(t) || inNoPointerBox(selected, e)));
-  const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab === 'element' && selected && ctlSel && !collapsed && !inPanel(e) && inSelection(e.target, e);
+  // 動かす対象のセレクタ。「要素」タブ以外（AIへの依頼・全体）でも、選んでいる枠が出ているあいだは動かせる（ctlSel は「要素」タブを描いたときだけ更新されるため、他のタブでは現在の選択から作る）
+  const dragSelector = () => tab === 'element' ? ctlSel : (tab !== 'group' && selected && document.contains(selected) ? (isMulti() ? multiSelector() : currentSelector()) : null);
+  const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab !== 'group' && selected && dragSelector() && !collapsed && !inPanel(e) && inSelection(e.target, e);
   document.addEventListener('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
     // パネルの指定が無いときは、ページ自身の CSS の translate から始める（0 から始めると、つかんだ瞬間に元の位置へ跳ぶ）
-    const own = ruleFor(media, ctlSel).translate ?? (media !== 'all' ? ruleFor('all', ctlSel).translate : undefined);
+    const dsel = dragSelector();
+    const own = ruleFor(media, dsel).translate ?? (media !== 'all' ? ruleFor('all', dsel).translate : undefined);
     const { x, y } = parseTranslate(own != null ? own : gcs(selected).translate);
-    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: ctlSel, r: boxRect(selected), el: selected };
+    elDrag = { mx: e.clientX, my: e.clientY, x, y, moved: false, sel: dsel, r: boxRect(selected), el: selected };
   }, true);
   // 動かす計算（吸着・書き込み・再描画）は、1フレームに1回だけ（動きが速くても、ポインターに遅れず付いてくる）。マウスを離したときは、残りを先にやってから確定
   function elDragApply() {
@@ -5040,7 +5043,7 @@
       if (d && !inF && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); const k = e.shiftKey ? 10 : 1; psNudge(d[0] * k, d[1] * k); return; }
     }
     // 要素タブで要素を選んでいれば、←→↑↓ でその要素（同じグループならグループごと）を動かす
-    if (tab === 'element' && selected && ctlSel && !collapsed && !groupAdding) {
+    if (tab !== 'group' && selected && dragSelector() && !collapsed && !groupAdding && !(tab !== 'element' && !!(shadow.activeElement && /INPUT|TEXTAREA|SELECT/.test(shadow.activeElement.tagName)))) {
       const a = shadow.activeElement;
       const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
