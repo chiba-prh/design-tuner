@@ -1211,9 +1211,60 @@
     wrap.setValue = v => { text.value = v ?? ''; picker.value = toHex(resolveVar(v || '#000')); };
     return wrap;
   }
+  // ページで実際に使われているフォント（文字を直接持つ要素の computed font-family を集計）。端末表示のときは iframe 側のページを見る。重くならないよう 3000 要素まで・2秒は使い回す
+  let pageFontCache = null;
+  const firstFont = v => String(v || '').split(',')[0].replace(/["']/g, '').trim();
+  function pageFonts() {
+    const now = Date.now();
+    if (pageFontCache && pageFontCache.doc === document && now - pageFontCache.at < 2000) return pageFontCache;
+    const counts = new Map();
+    let n = 0;
+    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+      if (++n > 3000) break;
+      if (SKIP_TAGS.test(el.tagName) || el === hostEl || el === ovlHost || el.closest('.__dt-dropped')) continue;
+      let has = false;
+      for (const c of el.childNodes) if (c.nodeType === 3 && c.nodeValue.trim()) { has = true; break; }
+      if (!has) continue;
+      const cs = gcs(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const f = cs.fontFamily; if (!f) continue;
+      counts.set(f, (counts.get(f) || 0) + 1);
+    }
+    const list = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([family, count]) => ({ family, count }));
+    // :root の CSS 変数のうち、フォント指定に見えるもの（--font-* か、serif / sans-serif / monospace / cursive を含む）。使っている数の多い順
+    const rootCs = getComputedStyle(document.documentElement);
+    const vars = [];
+    for (const t of tokens) {
+      const raw = String(tokenValues[t.name] ?? t.value ?? '');
+      if (!(/^--font/i.test(t.name) || /\b(serif|sans-serif|monospace|cursive)\b/i.test(raw))) continue;
+      const resolved = rootCs.getPropertyValue(t.name).trim() || raw;
+      const key = firstFont(resolved).toLowerCase();
+      const used = list.filter(x => firstFont(x.family).toLowerCase() === key).reduce((a, x) => a + x.count, 0);
+      vars.push({ name: t.name, first: firstFont(resolved) || t.name, used });
+    }
+    vars.sort((a, b) => b.used - a.used);
+    pageFontCache = { doc: document, at: now, list, vars };
+    return pageFontCache;
+  }
   function fontInput(value, onChange) {
-    const sel = h('select', {}, h('option', { value: '' }, 'フォントを選ぶ…'),
-      fonts.map(f => h('option', { value: f.stack || `"${f.family}", ${f.fallback || 'sans-serif'}` }, f.family)));
+    const sel = h('select', {});
+    const fill = () => {
+      const pf = pageFonts();
+      const cur = firstFont(value && /^var\(/.test(value) ? getComputedStyle(document.documentElement).getPropertyValue(value.slice(4, -1).trim()) : value).toLowerCase();
+      const mark = name => (cur && name.toLowerCase() === cur ? '・今のフォント' : '');
+      const seen = new Set();
+      const used = [];
+      for (const v of pf.vars) { used.push(h('option', { value: `var(${v.name})` }, `${v.first}（${v.name}）${mark(v.first)}`)); seen.add(v.first.toLowerCase()); }
+      for (const x of pf.list) { const f = firstFont(x.family); used.push(h('option', { value: x.family }, `${f}（${x.count}か所）${mark(f)}`)); seen.add(f.toLowerCase()); }
+      const rest = fonts.filter(f => !seen.has(String(f.family).toLowerCase()));
+      sel.textContent = '';
+      sel.append(h('option', { value: '' }, 'フォントを選ぶ…'));
+      if (used.length) sel.append(h('optgroup', { label: 'このページで使っているフォント' }, used));
+      if (rest.length) sel.append(h('optgroup', { label: 'そのほかのフォント' }, rest.map(f => h('option', { value: f.stack || `"${f.family}", ${f.fallback || 'sans-serif'}` }, f.family + mark(f.family)))));
+    };
+    fill();
+    sel.addEventListener('focus', fill);
+    sel.addEventListener('mousedown', fill);
     const text = h('input', { type: 'text', value: value ?? '', spellcheck: 'false' });
     sel.addEventListener('change', () => { if (!sel.value) return; text.value = sel.value; onChange(sel.value); sel.value = ''; });
     text.addEventListener('change', () => onChange(text.value.trim()));
