@@ -779,6 +779,17 @@
     .box.drop .tag{position:absolute;left:-2px;top:-22px;background:#8250df;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
     .sel{outline:2px solid #1f6feb}
+    :host(.dt-clean) .sel,:host(.dt-clean) .mbox,:host(.dt-clean) .mbox.mkey{outline:none;background:none}
+    :host(.dt-clean) .sel .tag,:host(.dt-clean) .mbox span,:host(.dt-clean) .mbox.mkey b,:host(.dt-clean) .rhsize,:host(.dt-clean) .sel-margin,:host(.dt-clean) .sel-padding,:host(.dt-clean) .hover{display:none!important}
+    :host(.dt-clean) .rh,:host(.dt-clean) .bands{opacity:0}
+    :host(.dt-clean) .rbox,:host(.dt-clean) .gbox{outline:none;background:none}
+    :host(.dt-clean) .rbox span,:host(.dt-clean) .gbox span{display:none!important}
+    :host(.dt-asis) .rh *,:host(.dt-asis) .bands *{pointer-events:none!important}
+    :host(.dt-clean) .sel::after,:host(.dt-clean) .mbox::after{content:'';position:absolute;inset:-4px;pointer-events:none;
+      background:linear-gradient(#1f6feb,#1f6feb) left top/10px 1.5px no-repeat,linear-gradient(#1f6feb,#1f6feb) left top/1.5px 10px no-repeat,
+        linear-gradient(#1f6feb,#1f6feb) right top/10px 1.5px no-repeat,linear-gradient(#1f6feb,#1f6feb) right top/1.5px 10px no-repeat,
+        linear-gradient(#1f6feb,#1f6feb) left bottom/10px 1.5px no-repeat,linear-gradient(#1f6feb,#1f6feb) left bottom/1.5px 10px no-repeat,
+        linear-gradient(#1f6feb,#1f6feb) right bottom/10px 1.5px no-repeat,linear-gradient(#1f6feb,#1f6feb) right bottom/1.5px 10px no-repeat}
     .sel .tag{position:absolute;left:-2px;top:-20px;background:#1f6feb;color:#fff;font:11px/18px Consolas,monospace;padding:0 6px;border-radius:4px 4px 0 0;white-space:nowrap}
     .sel-margin,.sel-padding{position:fixed;pointer-events:none;display:none;border-style:solid}
     .sel-margin{border-color:rgba(246,178,107,.45)}
@@ -998,6 +1009,12 @@
     else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); saveAndClose(); }
   }, true);
   for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab !== 'group') setGroupAdding(false); renderAll(); updateBoxes(); };
+  // 見たまま表示：動かす・色を変えるなど調整しているあいだ（と、手動でオンにしているあいだ）は、選択の枠・色づけ・つまみを消して四隅の印だけにする
+  let asIs = localStorage.getItem(LS + 'asis') === '1', cleanOn = false, cleanT = 0;
+  function applyClean() { hostEl.classList.toggle('dt-clean', asIs || cleanOn); hostEl.classList.toggle('dt-asis', asIs); }
+  function cleanPulse() { cleanOn = true; applyClean(); clearTimeout(cleanT); cleanT = setTimeout(() => { cleanOn = false; applyClean(); }, 800); }
+  function setAsIs(on) { asIs = !!on; localStorage.setItem(LS + 'asis', asIs ? '1' : '0'); applyClean(); setStatus(asIs ? '見たまま表示：オン（選択は四隅の印だけ）' : '見たまま表示：オフ', 'ok'); renderAll(); }
+  applyClean();
   const authorInput = $('.author');
   authorInput.value = localStorage.getItem(LS + 'author') || '';
   authorInput.oninput = () => { localStorage.setItem(LS + 'author', authorInput.value.trim()); authorInput.classList.remove('need'); };
@@ -1166,6 +1183,8 @@
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択', h('kbd', {}, 'Q')),
       h('button', { class: 'inspect' + (textMode ? ' on' : ''), title: 'ページをクリックして文字を置く（T キーで切り替え・Esc でやめる）。置いた文字は仮の表示で、指示欄に「AI への依頼」として入ります', onclick: () => setTextMode(!textMode) },
         h('span', { class: 'ico' }, 'T'), textMode ? 'テキスト ON' : 'テキスト', h('kbd', {}, 'T')),
+      h('button', { class: 'inspect' + (asIs ? ' on' : ''), title: '選択の枠・色づけ・つまみを消して、見たままの見た目で調整する（四隅の印だけ残ります）。Shift+W で切り替え。動かす・色を変えているあいだは、オフでも自動でこの表示になります', onclick: () => setAsIs(!asIs) },
+        h('span', { class: 'ico' }, '◻'), asIs ? '見たまま ON' : '見たまま', h('kbd', {}, '⇧W')),
       h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc・⌘⇧A / Ctrl+Shift+A でも外せます）', onclick: () => clearSelection() }, '選択解除'),
       h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む（Optionで文字・画像だけ）／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
@@ -1989,6 +2008,7 @@
     return { v, set: false };
   }
   function setProp(prop, value, sel) {
+    cleanPulse();
     pushHistory();
     const bucket = rules[media];
     const r = bucket[sel] = bucket[sel] || {};
@@ -5086,6 +5106,7 @@
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
     if (!collapsed && !typing && !editable && !e.isComposing) {
       if (plain && e.code === 'KeyT') { e.preventDefault(); e.stopPropagation(); setTextMode(!textMode); return; }
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyW') { e.preventDefault(); e.stopPropagation(); setAsIs(!asIs); return; }
       if (plain && e.code === 'KeyQ') { e.preventDefault(); e.stopPropagation(); setRangeMode(!rangeMode); return; }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyA') {
         e.preventDefault(); e.stopPropagation();
