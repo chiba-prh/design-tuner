@@ -4850,6 +4850,12 @@
         h('button', { class: 'btn small', title: '1つ後ろへ', onclick: () => moveSetStep(ctx, 1) }, '後ろへ →'),
         h('button', { class: 'btn small' + (reorderOn ? ' on' : ''), title: `ONの間は、カードをドラッグして好きな所に入れられます（Escで取り消し）。${note}`, onclick: () => { reorderOn = !reorderOn; renderAll(); } }, 'ドラッグで並べ替え')));
   }
+  // ページ（パネルの外）を押したら、パネルの入力欄に残っているフォーカスを外す。残ったままだと、動かしたあとの矢印キー／Shift+矢印が入力欄に取られて、要素が動かない
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || inPanel(e) || pickingForChat || editing) return;
+    const a = shadow.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { a.blur(); try { window.focus(); } catch {} }
+  }, true);
   let roDrag = null;
   const roBar = $('.insbar');
   function roSlot(e) {
