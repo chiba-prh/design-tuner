@@ -664,6 +664,7 @@ async function handleApi(req, res, pathname) {
     const token = String(b.undoToken || '');
     if (!/^[\w.-]+_remove_[\w.-]+$/.test(token)) return send(res, 400, { error: 'bad token' });
     const info = removeUndo.get(token);
+    if (!info) return send(res, 200, { applied: false, reason: 'サーバーを起動し直したため、この削除は ⌘Z では戻せません（data/backup に控えがあります）' });
     const prev = await readText(path.join(DATA_DIR, 'backup', token));
     if (prev == null) return send(res, 200, { applied: false, reason: 'バックアップが見つかりません' });
     const file = info ? info.file : path.join(ROOT, decodeURIComponent(String(b.page || '/index.html')));
