@@ -780,7 +780,7 @@
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
     .sel{outline:2px solid #1f6feb}
     :host(.dt-clean) .sel,:host(.dt-clean) .mbox,:host(.dt-clean) .mbox.mkey{outline:none;background:none}
-    :host(.dt-clean) .sel .tag,:host(.dt-clean) .mbox span,:host(.dt-clean) .mbox.mkey b,:host(.dt-clean) .rhsize,:host(.dt-clean) .sel-margin,:host(.dt-clean) .sel-padding,:host(.dt-clean) .hover{display:none!important}
+    :host(.dt-clean) .sel .tag,:host(.dt-clean) .mbox span,:host(.dt-clean) .mbox.mkey b,:host(.dt-clean) .rhsize,:host(.dt-clean:not(.dt-shade)) .sel-margin,:host(.dt-clean:not(.dt-shade)) .sel-padding,:host(.dt-clean) .hover{display:none!important}
     :host(.dt-clean) .rh,:host(.dt-clean) .bands{opacity:0}
     :host(.dt-clean) .rbox,:host(.dt-clean) .gbox{outline:none;background:none}
     :host(.dt-clean) .rbox span,:host(.dt-clean) .gbox span{display:none!important}
@@ -1011,15 +1011,16 @@
   for (const b of shadow.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; if (tab !== 'group') setGroupAdding(false); renderAll(); updateBoxes(); };
   // 見たまま表示：動かす・色を変えるなど調整しているあいだ（と、手動でオンにしているあいだ）は、選択の枠・色づけ・つまみを消して四隅の印だけにする
   let asIs = localStorage.getItem(LS + 'asis') === '1', cleanOn = false, cleanT = 0;
-  function applyClean() { hostEl.classList.toggle('dt-clean', asIs || cleanOn); hostEl.classList.toggle('dt-asis', asIs); }
+  let cleanShade = false;   // 値を変えている間は、余白・内側の色づけ（変えている結果そのもの）は残す
+  function applyClean() { hostEl.classList.toggle('dt-clean', asIs || cleanOn); hostEl.classList.toggle('dt-asis', asIs); hostEl.classList.toggle('dt-shade', cleanOn && cleanShade && !asIs); }
   let cleanUntil = 0, editPress = false;
-  // 値を変えた直後は 0.8 秒、動かした（ドラッグ・矢印キー・大きさ/回転）直後は 3 秒、ラベルや取っ手を隠して見たままに近くする（長いほうを優先）
-  function cleanPulse(ms = 800) {
-    cleanOn = true; applyClean();
+  // 値を変えた直後・動かした（ドラッグ・矢印キー・大きさ/回転）直後は 3 秒（変え続ける間は数え直し）、ラベルや取っ手を隠して見たままに近くする（長いほうを優先）
+  function cleanPulse(ms = 3000, shade = cleanShade) {
+    cleanOn = true; cleanShade = shade; applyClean();
     cleanUntil = Math.max(cleanUntil, Date.now() + ms);
     clearTimeout(cleanT); cleanT = setTimeout(() => { cleanOn = false; cleanUntil = 0; applyClean(); }, cleanUntil - Date.now());
   }
-  function cleanCancel() { clearTimeout(cleanT); cleanOn = false; cleanUntil = 0; applyClean(); }
+  function cleanCancel() { clearTimeout(cleanT); cleanOn = false; cleanShade = false; cleanUntil = 0; applyClean(); }
   // ページ側（パネル以外）でマウスを押したら一度ふつうの表示に戻し、離したときに値が動いていれば（ドラッグ・大きさ・回転）3 秒隠す
   addEventListener('mousedown', e => { editPress = !e.composedPath().includes(panel); if (editPress && cleanOn) cleanCancel(); }, true);
   addEventListener('keydown', e => { if (e.key === 'Escape' && cleanOn) cleanCancel(); }, true);
@@ -1709,7 +1710,7 @@
     return { x: x ? x.n : 0, y: y ? y.n : 0 };
   };
   function setTranslate(x, y, sel, keepFields = false) {
-    cleanPulse(3000);
+    cleanPulse(3000, false);
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
     // 消しても、ページ自身の CSS の translate が残るときは 0 と明示する（反転・回転と同じ考え方）
     if (x === 0 && y === 0 && selected && gcs(selected).translate !== 'none' && gcs(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
@@ -2077,7 +2078,7 @@
     return { v, set: false };
   }
   function setProp(prop, value, sel) {
-    cleanPulse();
+    cleanPulse(3000, prop !== 'translate');
     pushHistory();
     const bucket = rules[media];
     const r = bucket[sel] = bucket[sel] || {};
@@ -2646,7 +2647,7 @@
     setProp(useFar ? far : near, /%$/.test(unitFrom || '') ? (Math.round(val / box * 10000) / 100) + '%' : Math.round(val * 10) / 10 + 'px', psel);
   }
   function psNudge(dx, dy) {
-    cleanPulse(3000);
+    cleanPulse(3000, false);
     const b = psBox(selected, selPs); if (!b) return;
     const psel = pseudoSel(currentSelector(), selPs), spec = psSpec(selected, selPs);
     if (dx) psPosWrite('x', b.l + dx, b, spec, psel);
