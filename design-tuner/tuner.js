@@ -1362,7 +1362,7 @@
     setStatus(`「${g.name}」としてグループにしました（名前はグループタブで変えられます）。`, 'ok');
     return true;
   }
-  // Delete / Backspace：選んでいる要素を消す（HTML は変えず、display:none をルールに入れる。⌘Z で戻せる）
+  // Delete / Backspace：選んでいる要素を HTML から消して、その場で保存する（バックアップは data/backup/。⌘Z で戻せる）。HTML の中で特定できないときだけ、display:none をルールに入れて保存する
   function deleteSelected() {
     const multi = isMulti() && multiSel.some(e => document.contains(e));   // 範囲選択（複数）も消せる
     if (!multi && (!selected || !document.contains(selected))) return false;
@@ -1377,17 +1377,59 @@
     const g = scopeGroup();
     const n = isMulti() ? multiSel.length : g ? g.members.length : 0;
     const what = g ? `グループ「${g.name}」の${n}個` : n ? `${n}個` : '選んだ要素';
+    removeEls(els, sel, g, what);
+    return true;
+  }
+  const htmlLocator = el => { const par = el.parentElement, path = par ? bodyPath(par) : null; return path && par ? { path: [...path, [...par.children].indexOf(el)], tag: el.tagName, parentTags: [...par.children].map(c => c.tagName), id: el.id || '' } : null; };
+  async function removeCall(els, label) {
+    const items = els.map(htmlLocator);
+    if (items.some(x => !x)) return { applied: false, reason: 'この要素の場所を数えられません' };
+    try {
+      const res = await fetch(API + '/__tuner/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author: authorInput.value.trim(), page: pagePath(), label, items }) });
+      return await res.json();
+    } catch (e) { return { applied: false, reason: '通信できませんでした' }; }
+  }
+  async function removeEls(els, sel, g, what) {
+    clearSelection(true);   // 消えた要素に枠が残らないように、先に選択を外す
+    setStatus(`${what}を消しています…`);
+    const label = describe(els[0]) + (els.length > 1 ? ` ほか${els.length - 1}個` : '');
+    const res = await removeCall(els, label);
+    if (res.applied) {
+      const spots = els.map(e => ({ e, p: e.parentNode, next: e.nextSibling }));
+      const detach = () => spots.forEach(x => x.e.remove());
+      const attach = () => [...spots].reverse().forEach(x => { if (x.p) x.p.insertBefore(x.e, x.next && x.next.parentNode === x.p ? x.next : null); });
+      detach();
+      let token = res.undoToken;
+      pushAction(() => {   // ⌘Z：画面に戻して、HTML もバックアップから戻す
+        attach();
+        fetch(API + '/__tuner/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ undoToken: token, page: pagePath() }) }).then(r => r.json()).then(j => {
+          if (j.applied) setStatus(`${what}を元に戻しました（HTML も戻しました）。`, 'ok');
+          else setStatus('画面には戻しましたが、HTML は戻せませんでした：' + (j.reason || '') + '（AI に頼んでください）', 'err');
+        }).catch(() => setStatus('画面には戻しましたが、HTML を戻せませんでした（サーバーに届きません）。', 'err'));
+        updateBoxes();
+      }, async () => {      // やり直し：もう一度 HTML から消す
+        detach();
+        const r2 = await removeCall(els, label);
+        if (r2.applied) { token = r2.undoToken; setStatus(`${what}をもう一度消しました（HTML から消して保存済み）。`, 'ok'); }
+        else setStatus('画面からは消しましたが、HTML からは消せませんでした：' + (r2.reason || ''), 'err');
+        updateBoxes();
+      });
+      setStatus(`${what}を削除しました（HTMLから消して保存済み。⌘Z で戻せます）`, 'ok');
+      updateBoxes();
+      return;
+    }
+    // HTML から消せないとき：display:none を書いて、その場で保存する
     pushHistory();
-    // 消すのは、PC・SP・タブレットのどの画面幅でも一律（「PCだけ」などの切り替えに関係なく、共通のルールに書く）
     for (const m of ['pc', 'sp']) if (rules[m][sel] && rules[m][sel].display) { delete rules[m][sel].display; if (!Object.keys(rules[m][sel]).length) delete rules[m][sel]; }
     const r = rules.all[sel] = rules.all[sel] || {};
     r.display = 'none';
     r.__del = { at: new Date().toISOString() };
     if (g) r.__group = g.name;
     applyLive();
-    clearSelection(true);   // 消えた要素に枠が残らないように選択を外す（戻す操作は上の1回分）
-    setStatus(`${what}を消しました（どの画面幅でも消えます。⌘Z で戻せます）`, 'ok');
-    return true;
+    renderAll(); updateBoxes();
+    setStatus(`${what}を非表示にしました（HTML では特定できなかったため、${res.reason || ''}）。保存します…`, 'ok');
+    await save();
+    if (!isDirty()) setStatus(`${what}を非表示にして保存しました（HTML からは消えていません。${res.reason || ''}）。⌘Z で画面は戻せますが、保存済みの分は保存し直してください。`, 'ok');
   }
   // 選択を外す。選んだときに指示欄へ入った【…】の印と紫の枠もまとめて外す（自分で書いた文字は残す）
   function clearSelection(noPush = false) {

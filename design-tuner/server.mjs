@@ -483,6 +483,37 @@ function reorderHtml(src, pathIdx, parentTag, tags, perm) {
   return src.slice(0, from) + out + src.slice(to);
 }
 
+// 要素を HTML から消す：body からの道すじ（子の番号）で見つけ、タグ・兄弟のタグ列・id が合うときだけ。要素が占めていた行（空白だけの行）もいっしょに消す。合わなければ null
+function removeHtml(src, items) {
+  const root = parseElements(src);
+  const find = (n, tag) => { for (const c of n.children) { if (c.tag === tag) return c; const r = find(c, tag); if (r) return r; } return null; };
+  const body = find(root, 'body');
+  if (!body || !Array.isArray(items) || !items.length || items.length > 200) return { error: 'body/items' };
+  const nodes = [];
+  for (const it of items) {
+    if (!it || !Array.isArray(it.path) || !it.path.length || !Array.isArray(it.parentTags)) return { error: 'item' };
+    let node = body, parent = body;
+    for (const idx of it.path) { parent = node; node = node.children && node.children[idx]; if (!node) return { error: 'path ' + JSON.stringify(it.path) }; }
+    if (node.tag !== String(it.tag || '').toLowerCase() || !node.closed) return { error: 'tag ' + node.tag + ' vs ' + it.tag + ' closed=' + node.closed };
+    if (parent.children.length !== it.parentTags.length || parent.children.some((c, i) => c.tag !== String(it.parentTags[i]).toLowerCase())) return { error: 'siblings ' + parent.tag + ' src=' + parent.children.map(c => c.tag).join(',') + ' dom=' + it.parentTags.join(',') };
+    if (it.id) { const open = src.slice(node.start, Math.min(node.end, node.start + 2000)).match(/^<[^>]*>/); if (!open || !new RegExp('\\bid\\s*=\\s*["\']' + String(it.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '["\']').test(open[0])) return { error: 'id' }; }
+    nodes.push(node);
+  }
+  const uniq = [...new Set(nodes)];
+  const keep = uniq.filter(n => !uniq.some(o => o !== n && o.start <= n.start && o.end >= n.end));   // 入れ子は外側だけ
+  keep.sort((a, b) => b.start - a.start);
+  let out = src;
+  for (const n of keep) {
+    let a = n.start, e = n.end;
+    const ls = out.lastIndexOf('\n', a - 1) + 1, nl = out.indexOf('\n', e);
+    const lineEnd = nl < 0 ? out.length : nl;
+    if (/^[ \t]*$/.test(out.slice(ls, a)) && /^[ \t]*$/.test(out.slice(e, lineEnd))) { a = ls; e = nl < 0 ? out.length : nl + 1; }
+    out = out.slice(0, a) + out.slice(e);
+  }
+  return { out, count: keep.length };
+}
+const removeUndo = new Map();   // undoToken → { file, after }
+
 async function handleApi(req, res, pathname) {
   const config = await loadConfig();
   const fonts = await loadFonts();
@@ -600,6 +631,49 @@ async function handleApi(req, res, pathname) {
       await writeJson(logPath, list);
       console.log(`[並べ替え] ${b.author || ''}さん: ${b.selector || ''} の子の順番を入れ替え（${page}）`);
     }
+    return send(res, 200, { applied: true });
+  }
+  // 要素を HTML から消す（Delete）。見つけられない・つじつまが合わないときは何も変えず applied:false → パネルが display:none で保存する
+  if (pathname === '/__tuner/remove' && req.method === 'POST') {
+    const b = await readBody(req);
+    const page = String(b.page || '/index.html');
+    let file;
+    try { file = path.join(ROOT, decodeURIComponent(page)); } catch { return send(res, 400, { error: 'bad page' }); }
+    if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return send(res, 400, { error: 'bad page' });
+    const html = await readText(file);
+    if (html == null) return send(res, 200, { applied: false, reason: 'ファイルを読めません' });
+    const r = removeHtml(html, b.items);
+    if (!r || r.error) { if (r) console.log('[削除] 特定できず: ' + r.error); return send(res, 200, { applied: false, reason: 'HTML の中でこの要素を特定できませんでした' }); }
+    const dir = path.join(DATA_DIR, 'backup');
+    await fsp.mkdir(dir, { recursive: true });
+    const token = `${new Date().toISOString().replace(/[:.]/g, '-')}_remove_${path.basename(file)}`;
+    await fsp.writeFile(path.join(dir, token), html, 'utf8');
+    await backup(file);
+    await fsp.writeFile(file, r.out, 'utf8');
+    removeUndo.set(token, { file, after: r.out });
+    const logPath = path.join(DATA_DIR, 'changes.json');
+    const list = await readJson(logPath, []);
+    list.push({ at: new Date().toISOString(), author: b.author || '', page, type: 'remove', target: b.label || '', from: String(r.count), to: '', applied: true });
+    await writeJson(logPath, list);
+    console.log(`[削除] ${b.author || ''}さん: ${b.label || ''} を HTML から削除（${r.count}個・${page}）`);
+    return send(res, 200, { applied: true, undoToken: token, count: r.count });
+  }
+  // 削除を元に戻す：バックアップからファイルを戻す（削除したあとに HTML が変わっていたら戻さない）
+  if (pathname === '/__tuner/restore' && req.method === 'POST') {
+    const b = await readBody(req);
+    const token = String(b.undoToken || '');
+    if (!/^[\w.-]+_remove_[\w.-]+$/.test(token)) return send(res, 400, { error: 'bad token' });
+    const info = removeUndo.get(token);
+    const prev = await readText(path.join(DATA_DIR, 'backup', token));
+    if (prev == null) return send(res, 200, { applied: false, reason: 'バックアップが見つかりません' });
+    const file = info ? info.file : path.join(ROOT, decodeURIComponent(String(b.page || '/index.html')));
+    if (!file.startsWith(ROOT) || !/\.html?$/i.test(file)) return send(res, 400, { error: 'bad page' });
+    const cur = await readText(file);
+    if (info && cur !== info.after) return send(res, 200, { applied: false, reason: '削除のあとに HTML が変わっているため、戻せません' });
+    await backup(file);
+    await fsp.writeFile(file, prev, 'utf8');
+    removeUndo.delete(token);
+    console.log(`[削除を取り消し] ${file.replace(ROOT, '')} をバックアップから戻しました`);
     return send(res, 200, { applied: true });
   }
   if (pathname === '/__tuner/text' && req.method === 'POST') {
