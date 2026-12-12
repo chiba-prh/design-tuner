@@ -275,3 +275,5 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 - Delete キーでの削除は、HTML を直接書き換える（要素ごと消す）。元のファイルは design-tuner/data/backup/（名前に _remove_ が付く）に残る。削除の取り消しはパネルの ⌘Z がバックアップから戻す。
 
 - **端末表示（Shift+D）**：画面全体をスマホ・iPad の幅に切り替えて調整するモード。調整パネルは親の画面、ページは iframe（URL に dt-device=1 が付く）。調整の書き込み先（tuner.css・changes.json・HTML）は PC のときと同じで、サーバーの仕組みは変わらない。
+
+- 調整パネルでは、Enter＝保存、⌘Enter＝選択中の要素に未保存の調整を付けた AI 依頼（依頼文が空のときは「この位置・大きさで」）。後者は保存せず、AI が反映します。

@@ -506,6 +506,7 @@
           <button class="undo" title="元に戻す（Ctrl+Z）">↶ 元に戻す</button>
           <button class="save primary">保存</button>
         </div>
+        <div class="savehint">Enter で保存／⌘Enter で AI に送る</div>
         <div class="status"></div>
       </footer>
     </div>`;
@@ -650,6 +651,7 @@
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
     .aistate{font-size:10px;color:#8250df;font-weight:700}
     .notice{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .savehint{font-size:10px;color:#8c959f;margin-top:-2px}
     footer .asksend{background:#8250df;border-color:#8250df;color:#fff;font-weight:700}
     footer .asksend:hover{background:#6f42c1}
     button{font:inherit}
@@ -3530,6 +3532,7 @@
   }
   const attClear = state => { for (const it of state.items) URL.revokeObjectURL(it.url); state.items.length = 0; };
   const attImgs = (images, cls = 'bimgs') => (images || []).length ? h('div', { class: cls }, ...images.map(p => h('a', { href: API + '/' + p, target: '_blank', title: '原寸で開く' }, h('img', { src: API + '/' + p, alt: '参考画像' })))) : null;
+  let askSendFn = null;   // AI への依頼欄の「送る」（キー操作から呼ぶ）
   async function postRequest(t, text, mediaFor = media, images = []) {
     if (!text.trim()) return null;
     if (!requireAuthor()) return null;
@@ -3565,6 +3568,7 @@
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
     });
     $('.asksend').onclick = send;
+    askSendFn = send;
   }
 
   function bubble(m) {
@@ -5227,6 +5231,18 @@
       e.preventDefault(); e.stopPropagation(); flipBy(e.code === 'KeyH' ? 'x' : 'y', ctlSel); return;
     }
     const vKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyV' && !typing && !editable && !e.isComposing;
+    // 動かす・大きさを変えたあとの Enter＝保存、⌘Enter／Ctrl+Enter＝いまの選択に未保存の調整を付けて AI に送る（入力欄・文章の編集中・変換中は対象外）
+    if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && e.keyCode !== 229 && !(shadow.activeElement && /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(shadow.activeElement.tagName))) {
+      if (e.metaKey || e.ctrlKey) {
+        if (selected || isMulti()) {
+          e.preventDefault(); e.stopPropagation();
+          const ta = $('.asktext');
+          if (!ta.value.trim()) ta.value = 'この位置・大きさで';
+          if (askSendFn) askSendFn();
+          return;
+        }
+      } else if (isDirty()) { e.preventDefault(); e.stopPropagation(); save(); return; }
+    }
     // 範囲選択中に Enter：選んだ要素のうち最初の文字要素で文章の編集を始める（Figma の Enter と同じ感覚）
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !collapsed && !typing && !editable && !e.isComposing && e.keyCode !== 229 && isMulti() && !(shadow.activeElement && shadow.activeElement.tagName === 'BUTTON')) {
       const t = multiSel.find(el => document.contains(el) && !isNoText(el) && (el.textContent || '').trim());
