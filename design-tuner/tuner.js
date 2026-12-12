@@ -2112,6 +2112,7 @@
   }
   function getVal(prop, sel) {
     const own = ruleFor(media, sel)[prop];
+    if (FONT_ALL.includes(prop) && ruleFor('all', sel)[prop] != null) return { v: ruleFor('all', sel)[prop], set: true };
     if (own != null) return { v: own, set: true };
     if (media !== 'all' && ruleFor('all', sel)[prop] != null) return { v: ruleFor('all', sel)[prop], set: false };
     const cs = psOk() && ctlEl === selected ? getComputedStyle(selected, selPs) : gcs(ctlEl);   // 図形（飾り）を選んでいるときは、飾りの値
@@ -2124,10 +2125,16 @@
     if ((prop === 'stroke' || prop === 'fill') && v && v !== 'none' && !v.startsWith('url(')) v = toHex(v);
     return { v, set: false };
   }
+  // フォントの種類・太さ・スタイルは、「PCだけ／SPだけ」のどちらを選んでいても、いつも PC・SP 共通（all）に書く。同じ要素の幅別の古い指定は消す（残ると共通の値に勝ってしまうため）
+  const FONT_ALL = ['font-family', 'font-weight', 'font-style'];
   function setProp(prop, value, sel) {
     cleanPulse(3000, prop !== 'translate');
     pushHistory();
-    const bucket = rules[media];
+    if (FONT_ALL.includes(prop)) for (const m of ['pc', 'sp']) {
+      const rr = rules[m][sel];
+      if (rr && prop in rr) { delete rr[prop]; if (!Object.keys(rr).some(k => !k.startsWith('__'))) delete rules[m][sel]; }
+    }
+    const bucket = FONT_ALL.includes(prop) ? rules.all : rules[media];
     const r = bucket[sel] = bucket[sel] || {};
     if (value === '' || value == null) delete r[prop]; else r[prop] = value;
     if (prop === 'display') delete r.__del;   // 表示を自分で変えたら「Delete で消した」印は外す
@@ -2331,7 +2338,7 @@
       } else input = lengthInput(v, change, p.opt);
       const tokSel = p.tok ? tokenSelect(p.tok, val => { input.setValue(val); change(val); }) : null;
       const reset = h('button', { class: 'reset', title: 'この調整を消す', onclick: () => { setProp(p.prop, '', sel); if (p.prop === 'border-width') for (const sd of ['top', 'right', 'bottom', 'left']) setProp(`border-${sd}-width`, '', sel); renderAll(); } }, '↺');
-      row.append(h('div', { class: 'lab', title: p.hint || '' }, p.label, h('small', {}, p.prop)), h('div', { class: 'in' }, input, tokSel), reset);
+      row.append(h('div', { class: 'lab', title: p.hint || '' }, p.label, h('small', {}, p.prop), FONT_ALL.includes(p.prop) ? h('small', { title: 'PCだけ・SPだけのどちらを選んでいても、すべての画面幅に反映します' }, 'フォント・太さは PC・SP 共通で保存します') : null), h('div', { class: 'in' }, input, tokSel), reset);
       (twins[p.prop] = twins[p.prop] || []).push({ input, row });
       return row;
     };
@@ -3462,7 +3469,7 @@
         else if (svgc && /^(-webkit-)?mask-(?!image)|^-webkit-mask-image$|^object-(fit|position)$/.test(k)) continue;
         else if (!k.startsWith('__') && now[k] !== was[k] && (k === 'fill' || k === 'stroke' || (svgc && k === 'background-color'))) parts.push(`${tag}（SVGの色）${now[k]}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
         else if (svgc && (k === 'mask-image' || k === 'background-image' && now[k] === 'none')) continue;
-        else if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? '' : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
+        else if (!k.startsWith('__') && now[k] !== was[k]) parts.push(`${tag}${k === 'display' && now.__del ? '削除（display: none）' : `${k}: ${now[k]}`}${m === 'all' ? (FONT_ALL.includes(k) ? '（PC・SP共通）' : '') : `（${m === 'pc' ? 'PC' : 'SP'}だけ）`}`);
       }
     }
     return parts.length ? `
