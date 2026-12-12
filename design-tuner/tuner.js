@@ -433,7 +433,7 @@
   shadow.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
     const a = shadow.activeElement;
-    if (!a || !(/^(INPUT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) { escAt = 0; return; }
+    if (!a || !a.isContentEditable) { escAt = 0; return; }   // 数字・スライダー・選択・指示欄の Esc は、下の document のキー処理が受け持つ
     const now = Date.now();
     if (now - escAt < 1000) { e.preventDefault(); e.stopPropagation(); escAt = 0; a.blur(); try { window.focus(); } catch {} setStatus('入力欄から抜けました。キーのショートカットが使えます。', 'ok'); }
     else escAt = now;
@@ -5024,8 +5024,20 @@
     if (e.key === 'Escape' && groupAdding) { setGroupAdding(false); renderAll(); }
     if (e.key === 'Escape' && !groupAdding && !rangeMode && !pickingForChat) {
       const a = shadow.activeElement;
-      const inField = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !(a.tagName === 'TEXTAREA' && lastTypeAt < lastActAt);
-      if ((selected || multiSel.length) && !inField) clearSelection();   // 選んでいれば、まず選択を外す（選択モードはそのまま）
+      const has = !!(selected || multiSel.length);
+      if (a && /^(INPUT|SELECT)$/.test(a.tagName)) {   // 数字・スライダー・色・選択の欄：Esc 1回で、欄から抜けて選択も外す
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault(); e.stopPropagation(); a.blur(); try { window.focus(); } catch {}
+        if (has) clearSelection();
+        return;
+      }
+      if (a && a.tagName === 'TEXTAREA' && lastTypeAt >= lastActAt) {   // 指示欄に文字を打ったあと：1回目は欄から抜けるだけ（文字は残す）、2回目で選択を外す
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault(); e.stopPropagation(); a.blur(); try { window.focus(); } catch {}
+        lastTypeAt = 0; setStatus('入力欄から抜けました。もう一度 Esc で選択を外します。', 'ok');
+        return;
+      }
+      if (has) clearSelection();   // 選んでいれば、まず選択を外す（選択モードはそのまま）
       else if (selecting) { setSelecting(false); renderAll(); }          // 何も選んでいなければ選択モードを終える
     }
     const typing = (() => { const a = shadow.activeElement || document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range'; })();
