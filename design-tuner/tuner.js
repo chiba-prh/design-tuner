@@ -3520,16 +3520,19 @@
     const ta = h('textarea', { class: 'tooltext', rows: 5, placeholder: '例：余白の欄をもっと大きくしてほしい／画像を置くと位置がずれる（Enterで送る／Shift+Enterで改行）' });
     ta.value = drafts.__tool || '';
     ta.addEventListener('input', () => { drafts.__tool = ta.value; });
+    const st = attState('__tool'), ui = attachUI(st, ta, m => setStatus(m, 'err'));
     const send = async () => {
       const text = ta.value.trim();
       if (!text) return;
-      const item = await postRequest({ selector: '', group: '', element: 'design-tuner 本体', kind: 'tool' }, text + `\n（画面幅 ${window.innerWidth}px・${navigator.userAgent.includes('Mac') ? 'Mac' : navigator.userAgent.includes('Windows') ? 'Windows' : 'その他'}）`, 'all');
+      const images = st.items.length ? await uploadAttach(st) : [];
+      if (!images) return;
+      const item = await postRequest({ selector: '', group: '', element: 'design-tuner 本体', kind: 'tool' }, text + `\n（画面幅 ${window.innerWidth}px・${navigator.userAgent.includes('Mac') ? 'Mac' : navigator.userAgent.includes('Windows') ? 'Windows' : 'その他'}）`, 'all', images);
       if (!item) return;
-      drafts.__tool = '';
+      drafts.__tool = ''; attClear(st);
       renderAll();
     };
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
-    main.append(ta, h('div', { style: 'margin:6px 0 10px;display:flex' }, h('button', { class: 'btn primary', onclick: send }, 'ツールの改善を送る')));
+    main.append(ta, ui.strip, h('div', { style: 'margin:6px 0 10px;display:flex;gap:6px' }, ui.btn, ui.input, h('button', { class: 'btn primary', onclick: send }, 'ツールの改善を送る')));
     const repoBox = h('div', { class: 'repobox' }, h('span', { class: 'meta' }, '直したものの状態を確認中…'));
     main.append(repoBox);
     fillRepoBox(repoBox);
