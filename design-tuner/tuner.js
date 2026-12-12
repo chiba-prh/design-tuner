@@ -1821,13 +1821,26 @@
     const shadowOn = cs.boxShadow && cs.boxShadow !== 'none';
     const cur = () => ps ? getComputedStyle(el, ps) : gcs(el);
     const own = p => ruleFor(media, sel)[p];
-    const btn = (label, on, fn) => h('button', { class: 'btn' + (on ? ' on' : ''), title: `${label}を${on ? 'なしにする' : 'ありにする'}`, onclick: () => { fn(); renderAll(); updateBoxes(); } }, `${label}：${on ? 'あり' : 'なし'}`);
+    // 要素自身に枠線がなく、見える枠が ::before / ::after（中身が空・position:absolute・要素をほぼ覆う）にあるとき（見出しの枠など）は、その飾りの枠線を対象にする
+    let framePs = '', frameOff = false;
+    if (!ps && !borderOn && own('border-style') !== 'none' && el.getBoundingClientRect) {   // 要素自身の枠線を なし にした直後は、要素のほうを優先（あり に戻せるように）
+      const er = el.getBoundingClientRect();
+      for (const q of ['::before', '::after']) {
+        const pc = getComputedStyle(el, q);
+        if (!/^["']{2}$/.test(pc.content) || !/absolute|fixed/.test(pc.position) || pc.display === 'none') continue;
+        const off = ruleFor(media, pseudoSel(sel, q))['border-style'] === 'none';
+        if (!hasBorder(pc) && !off) continue;
+        if (parseFloat(pc.width) >= er.width * 0.7 && parseFloat(pc.height) >= er.height * 0.7) { framePs = q; frameOff = off; break; }
+      }
+    }
+    const btn = (label, on, fn, note = '') => h('button', { class: 'btn' + (on ? ' on' : ''), title: `${label}を${on ? 'なしにする' : 'ありにする'}${note}`, onclick: () => { fn(); renderAll(); updateBoxes(); } }, `${label}：${on ? 'あり' : 'なし'}`);
     return h('div', { class: 'ctl onoff' }, h('div', { class: 'lab' }, 'あり／なし'), h('div', { class: 'in shin' },
-      btn('枠線', borderOn, () => {
+      btn('枠線', framePs ? !frameOff : borderOn, () => {
+        if (framePs) { setProp('border-style', frameOff ? '' : 'none', pseudoSel(sel, framePs)); return; }   // 見える枠は飾り（::before / ::after）の枠線
         if (borderOn) { setProp('border-style', 'none', sel); return; }
         if (own('border-style') === 'none') setProp('border-style', '', sel);
         if (!hasBorder(cur())) setProp('border', `2px solid ${tokens.some(t => t.name === '--mn-navy') ? 'var(--mn-navy)' : 'currentColor'}`, sel);
-      }),
+      }, framePs ? `（見えている枠は飾り ${framePs} の枠線です）` : ''),
       btn('塗りつぶし', fillOn, () => {
         if (fillOn) { setProp('background-color', 'transparent', sel); if (!ps && /gradient\(/.test(cs.backgroundImage)) setProp('background-image', 'none', sel); return; }   // 図形の画像（url）は消さない
         if (own('background-color') === 'transparent') setProp('background-color', '', sel);
