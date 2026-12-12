@@ -1275,6 +1275,21 @@
     setStatus(els.length > 1 ? `${els.length}個の要素をまとめて選びました。` : '');
     renderAll(); updateBoxes();
   }
+  // Shift＋クリックで、複数選択に足す／外す（範囲選択と同じ状態になるので、まとめて動かす・消す・整列・グループも同じ）
+  function shiftToggle(el) {
+    const cur = isMulti() ? multiSel.filter(e => document.contains(e)) : (selected ? [selected] : []);
+    let next;
+    if (!cur.length) next = [el];
+    else if (cur.includes(el)) next = cur.filter(e => e !== el);
+    else next = [...cur, el];
+    if (!next.length) { clearSelection(); return; }
+    pushSel();
+    if (next.length === 1) { selected = next[0]; scope = 'one'; multiSel = []; }
+    else { multiSel = next; selected = next.includes(selected) ? selected : next[0]; scope = 'multi'; }
+    selPs = null; selPsHost = null; childTrail = []; pvView = null; tab = 'element';
+    setStatus(next.length > 1 ? `${next.length}個を選んでいます（Shift＋クリックで追加・解除）` : '1個に戻しました（Shift＋クリックでほかの要素を追加できます）', 'ok');
+    renderAll(); updateBoxes();
+  }
   // 範囲で選んだ要素をグループにまとめる（ボタンと ⌘G / Ctrl+G で共通）
   // ---------- 整列（イラレのように、基準をそろえて揃える。範囲で選んだ複数の要素） ----------
   let alignKey = null, alignBase = 'sel';   // 基準の要素・基準の種類（sel = 選択範囲 / key = 基準の要素 / parent = 親要素）
@@ -5075,6 +5090,12 @@
       return;
     }
     if (editing && editing.el.contains(e.target)) return;   // 文章の編集中は、その中のクリックはそのまま
+    if (e.shiftKey && !e.metaKey && !e.ctrlKey && !inPanel(e) && e.detail < 2 && (selecting || (selected && tab === 'element'))) {   // Shift＋クリック：複数選択に足す／外す
+      e.preventDefault(); e.stopPropagation();
+      const it = pickAtX(e), el = it && it.el;
+      if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body && !it.ps) shiftToggle(el);
+      return;
+    }
     if (!selecting && !groupAdding && tab === 'element' && selected && !inPanel(e) && inSelection(e.target, e)) { e.preventDefault(); e.stopPropagation(); if (isMulti() && e.detail < 2) pickAlignKey(e); return; }
     if (!selecting || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
@@ -5381,6 +5402,7 @@
     // 「＋ 要素を指す」中・グループ編集中は、PC のページと同じく、選択は変えずに指す・足すだけ
     if (pickingForChat) { addChatRef(mine, shift); return; }
     if (groupAdding) { toggleMember(mine, shift); return; }
+    if (shift) { shiftToggle(mine); return; }
     if (mine !== selected) pushSel();
     selected = mine; scope = 'one'; childTrail = []; multiSel = [];
     const bpv = +config.breakpoint || 768;
