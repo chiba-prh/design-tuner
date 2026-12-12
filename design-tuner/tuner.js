@@ -1012,7 +1012,18 @@
   // 見たまま表示：動かす・色を変えるなど調整しているあいだ（と、手動でオンにしているあいだ）は、選択の枠・色づけ・つまみを消して四隅の印だけにする
   let asIs = localStorage.getItem(LS + 'asis') === '1', cleanOn = false, cleanT = 0;
   function applyClean() { hostEl.classList.toggle('dt-clean', asIs || cleanOn); hostEl.classList.toggle('dt-asis', asIs); }
-  function cleanPulse() { cleanOn = true; applyClean(); clearTimeout(cleanT); cleanT = setTimeout(() => { cleanOn = false; applyClean(); }, 800); }
+  let cleanUntil = 0, editPress = false;
+  // 値を変えた直後は 0.8 秒、動かした（ドラッグ・矢印キー・大きさ/回転）直後は 3 秒、ラベルや取っ手を隠して見たままに近くする（長いほうを優先）
+  function cleanPulse(ms = 800) {
+    cleanOn = true; applyClean();
+    cleanUntil = Math.max(cleanUntil, Date.now() + ms);
+    clearTimeout(cleanT); cleanT = setTimeout(() => { cleanOn = false; cleanUntil = 0; applyClean(); }, cleanUntil - Date.now());
+  }
+  function cleanCancel() { clearTimeout(cleanT); cleanOn = false; cleanUntil = 0; applyClean(); }
+  // ページ側（パネル以外）でマウスを押したら一度ふつうの表示に戻し、離したときに値が動いていれば（ドラッグ・大きさ・回転）3 秒隠す
+  addEventListener('mousedown', e => { editPress = !e.composedPath().includes(panel); if (editPress && cleanOn) cleanCancel(); }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && cleanOn) cleanCancel(); }, true);
+  addEventListener('mouseup', () => { if (editPress && cleanOn) setTimeout(() => cleanPulse(3000), 0); editPress = false; }, true);
   function setAsIs(on) { asIs = !!on; localStorage.setItem(LS + 'asis', asIs ? '1' : '0'); applyClean(); setStatus(asIs ? '見たまま表示：オン（選択は四隅の印だけ）' : '見たまま表示：オフ', 'ok'); renderAll(); }
   applyClean();
   const authorInput = $('.author');
@@ -1683,6 +1694,7 @@
     return { x: x ? x.n : 0, y: y ? y.n : 0 };
   };
   function setTranslate(x, y, sel, keepFields = false) {
+    cleanPulse(3000);
     setProp('translate', x === 0 && y === 0 ? '' : `${round(x)}px ${round(y)}px`, sel);
     // 消しても、ページ自身の CSS の translate が残るときは 0 と明示する（反転・回転と同じ考え方）
     if (x === 0 && y === 0 && selected && gcs(selected).translate !== 'none' && gcs(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
@@ -2619,6 +2631,7 @@
     setProp(useFar ? far : near, /%$/.test(unitFrom || '') ? (Math.round(val / box * 10000) / 100) + '%' : Math.round(val * 10) / 10 + 'px', psel);
   }
   function psNudge(dx, dy) {
+    cleanPulse(3000);
     const b = psBox(selected, selPs); if (!b) return;
     const psel = pseudoSel(currentSelector(), selPs), spec = psSpec(selected, selPs);
     if (dx) psPosWrite('x', b.l + dx, b, spec, psel);
