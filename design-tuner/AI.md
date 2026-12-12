@@ -273,3 +273,5 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 5. 「ツール改善」の「GitHub に送る」ボタンを使うには、この PC の git が GitHub にログインしていて、リポジトリに書き込める（共同編集者になっている）必要がある。`git push` が通らなければ人に伝える（例：`gh auth login`）。
 
 - Delete キーでの削除は、HTML を直接書き換える（要素ごと消す）。元のファイルは design-tuner/data/backup/（名前に _remove_ が付く）に残る。削除の取り消しはパネルの ⌘Z がバックアップから戻す。
+
+- **端末表示（Shift+D）**：画面全体をスマホ・iPad の幅に切り替えて調整するモード。調整パネルは親の画面、ページは iframe（URL に dt-device=1 が付く）。調整の書き込み先（tuner.css・changes.json・HTML）は PC のときと同じで、サーバーの仕組みは変わらない。

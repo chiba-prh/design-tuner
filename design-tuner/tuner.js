@@ -1,6 +1,9 @@
 // design-tuner 調整パネル（ブラウザ側）。server.mjs が HTML に自動で差し込みます。
 (() => {
   if (window.__designTuner) return;
+  // ページ側（調整する画面）の document / window。PC のときは本物、スマホ・iPad の「端末表示」のときは iframe の中身に入れ替える（ここより下の document.xxx は、すべて今調整している画面を指す）
+  let document = window.document, PW = window;
+  const TOPDOC = window.document;
   window.__designTuner = true;
 
   // 要素の「場所」を、tuner のパネル（#__dt-host）などの付け足しに左右されない順番の道すじで表す（body から、何番目の子か）。
@@ -26,6 +29,8 @@
     if (list.length === 1) return list[0];
     return path ? fromPath(doc, path) : null;
   };
+
+  if (new URLSearchParams(location.search).has('dt-device')) return;   // 端末表示の iframe：何もしない（親の調整パネルが、この中のページを直接操作する）
 
   // ---------- スマホ表示のプレビュー（iframe の中）：パネルは出さず、親から届く CSS をそのまま当てるだけ ----------
   if (new URLSearchParams(location.search).has('dt-preview')) {
@@ -179,14 +184,20 @@
   let selected = null;        // 選択中の要素
   let scope = 'one';          // one | class
   let media = 'all';          // all | sp | pc（要素を選ぶたびに今の画面幅に合わせる）
-  const mediaForWidth = () => window.innerWidth >= (+config.breakpoint || 768) ? 'pc' : 'sp';
+  const mediaForWidth = () => PW.innerWidth >= (+config.breakpoint || 768) ? 'pc' : 'sp';
   let selecting = false;
   let tab = 'tokens';
   let side = localStorage.getItem(LS + 'side') || 'left';
   let collapsed = localStorage.getItem(LS + 'collapsed') === '1';
 
   // ---------- ユーティリティ ----------
-  const $ = (sel, root = shadow) => root.querySelector(sel);
+  // ページ側のイベント（クリック・ドラッグ・キーなど）は、PC のページと端末表示の iframe の両方で同じ処理を動かす：登録を覚えておいて、iframe が出たらそちらにも付ける
+  const pageRegs = []; let pageFrame = null;   // pageFrame: { doc, win } 端末表示のとき
+  // 端末表示の間、親の画面（背景・パネル）で起きたマウス操作は、ページ側の処理に渡さない（座標系が違うため）
+  const pageGuard = fn => function (e) { if (pageFrame && e && e.target && /^(mouse|click|dblclick|pointer|wheel|drag|drop|contextmenu|auxclick)/.test(e.type) && (e.target.ownerDocument || e.target) === TOPDOC) return; return fn.apply(this, arguments); };
+  function pageOn(type, fn0, opts) { const fn = pageGuard(fn0); pageRegs.push({ w: false, type, fn, opts }); TOPDOC.addEventListener(type, fn, opts); if (pageFrame) pageFrame.doc.addEventListener(type, fn, opts); }
+  function pageWinOn(type, fn0, opts) { const fn = pageGuard(fn0); pageRegs.push({ w: true, type, fn, opts }); window.addEventListener(type, fn, opts); if (pageFrame) pageFrame.win.addEventListener(type, fn, opts); }
+  const $ = (sel, root = shadow) => root.querySelector(sel) || (root === shadow && typeof ovl !== 'undefined' ? ovl.querySelector(sel) : null);
   const h = (tag, attrs = {}, ...kids) => {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -439,23 +450,22 @@
     else escAt = now;
   }, true);
   shadow.innerHTML = `<style>${PANEL_CSS()}</style>
-    <div class="gboxes"></div>
-    <div class="rboxes"></div>
-    <div class="rangebox"></div>
-    <div class="mboxes"></div>
-    <div class="box hover"></div>
-    <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
-    <div class="bands"></div>
-    <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
-    <div class="dphs"></div><div class="box drop"><span class="tag"></span></div>
-    <div class="guide gv"></div><div class="guide gh"></div><div class="guide insbar"></div>
+    <div class="dev" hidden>
+      <div class="devbar">
+        <b>端末表示</b><span class="devpre"></span>
+        <span class="devsize"><input class="devw" type="number" min="200" max="3000" title="画面の幅（px）"> × <input class="devh" type="number" min="200" max="4000" title="画面の高さ（px）"></span>
+        <label class="devfitlab" title="画面に収まらないときは、縮小して全体を見せる"><input class="devfit" type="checkbox"> 画面に合わせる</label>
+        <span class="devinfo"></span>
+        <button class="devexit" title="PC 表示に戻る（Shift+D）">PC に戻る</button>
+      </div>
+      <div class="devarea"><div class="devwrap"><div class="devbox"></div></div></div>
+    </div>
     <button class="fab" title="調整パネルの表示／非表示">調整</button>
     <div class="layers"><div class="lhead"><b>階層</b><span class="lhint">クリックで選ぶ</span><button class="icon lclose" title="しまう">×</button></div><div class="ltree"></div></div>
     <div class="cmodal" hidden><div class="cbox" role="dialog" aria-modal="true">
       <p>保存していない調整があります。閉じる前にどうしますか？</p>
       <div class="cbtns"><button class="btn cprimary csave">保存して閉じる</button><button class="btn cdiscard">保存せずに閉じる</button><button class="btn ccancel">キャンセル</button></div>
     </div></div>
-    <div class="editlabel"></div>
     <div class="pv" hidden>
       <div class="pvh">
         <div class="pvrow"><b>スマホ・iPad表示</b><span class="pvshow"></span><label class="pvsynclab" title="PC 側をスクロールすると、プレビューも同じセクションの同じ位置へ動く"><input type="checkbox" class="pvsync">スクロール連動</label><span class="pvscale"></span><button class="icon pvx" title="しまう">×</button></div>
@@ -468,6 +478,7 @@
         <b>Design Tuner</b>
         <span class="width"></span>
         <button class="icon lyr" title="階層パネルを出す／しまう（ページの要素を入れ子の一覧で見る）">階層</button>
+        <button class="icon devbtn" title="Chrome の検証ツールのように、画面全体をスマホ・iPad の幅に切り替えて調整する（Shift+D。もう一度押すと PC に戻る）">端末</button>
         <button class="icon pvbtn" title="スマホ幅の画面を横に並べて、調整を同時に確認する（もう一度押すとしまう）"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg> スマホ・iPad表示</button>
         <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
@@ -498,6 +509,25 @@
         <div class="status"></div>
       </footer>
     </div>`;
+  // 選んだ要素の枠・つまみ・ガイドなど「ページの上に重ねるもの」は別の入れ物にして、調整している画面（PC のページ／端末表示の iframe）の中に置く。座標がそのまま合う
+  const ovlHost = document.createElement('div');
+  ovlHost.id = '__dt-ovl';
+  ovlHost.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+  const ovl = ovlHost.attachShadow({ mode: 'open' });
+  ovl.innerHTML = `<style>${PANEL_CSS()}</style>
+    <div class="gboxes"></div>
+    <div class="rboxes"></div>
+    <div class="rangebox"></div>
+    <div class="mboxes"></div>
+    <div class="box hover"></div>
+    <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
+    <div class="bands"></div>
+    <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
+    <div class="dphs"></div><div class="box drop"><span class="tag"></span></div>
+    <div class="guide gv"></div><div class="guide gh"></div><div class="guide insbar"></div>
+    <div class="editlabel"></div>`;
+  hostEl.contains = n => n === hostEl || n === ovlHost || Node.prototype.contains.call(hostEl, n);   // 重ねる枠の入れ物も「このツールの一部」として扱う
+  window.__dtOvl = () => ovl;   // 動作確認用（重ねる枠の入れ物）
 
   function PANEL_CSS() {
     return `
@@ -512,6 +542,21 @@
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
     header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
+    .dev{position:fixed;inset:0;background:#d5dae0;pointer-events:auto;display:flex;flex-direction:column}
+    .dev[hidden]{display:none}
+    .devbar{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:#f6f8fa;border-bottom:1px solid #d0d7de;font-size:12px;color:#1f2328}
+    .devbar b{font-size:13px}
+    .devpre{display:flex;gap:4px;flex-wrap:wrap}
+    .devpre button{border:1px solid #d0d7de;background:#fff;border-radius:6px;padding:2px 7px;font-size:11px;cursor:pointer;color:#1f2328}.devpre button.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+    .devsize input{width:60px;border:1px solid #d0d7de;border-radius:6px;padding:2px 4px;font-size:12px}
+    .devfitlab{display:flex;align-items:center;gap:3px;cursor:pointer;font-size:11px}.devfitlab input{margin:0}
+    .devinfo{color:#57606a;font-size:11px;flex:1;white-space:nowrap}
+    .devexit{border:1px solid #1f6feb;background:#fff;color:#1f6feb;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer}
+    .devarea{position:absolute;left:0;right:0;top:44px;bottom:0;overflow:auto;padding:12px;display:flex;justify-content:center;align-items:flex-start}
+    .devwrap{flex:none;position:relative;box-shadow:0 6px 24px rgba(0,0,0,.25);background:#fff}
+    .devbox{position:absolute;left:0;top:0;transform-origin:0 0}
+    .devbox iframe{display:block;border:0;background:#fff;width:100%;height:100%}
+    header .icon.devbtn{font-size:11px;border:1px solid #d0d7de;padding:1px 6px;white-space:nowrap}header .icon.devbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     header .icon.pvbtn{font-size:11px;border:1px solid #d0d7de;padding:1px 6px;white-space:nowrap}header .icon.pvbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
     .cmodal{position:fixed;inset:0;background:rgba(31,35,40,.45);display:flex;align-items:center;justify-content:center;pointer-events:auto;z-index:10}
     .cmodal[hidden]{display:none}
@@ -904,7 +949,7 @@
     let left = r.left - W - gap;
     if (side === 'left' && !pos) left = r.right + gap;
     if (left < 0) left = r.right + gap;
-    if (left + W > innerWidth) left = Math.max(0, r.left - W - gap);
+    if (left + W > window.innerWidth) left = Math.max(0, r.left - W - gap);
     Object.assign(layersEl.style, { left: left + 'px', right: 'auto' });
   }
   function selectFromLayer(el) {
@@ -913,7 +958,7 @@
     if (tab !== 'element') tab = 'element';
     pvView = null; media = mediaForWidth();
     const r = el.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (r.bottom < 0 || r.top > PW.innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     renderAll(); updateBoxes();
   }
   function renderLayers() {
@@ -1003,7 +1048,7 @@
   $('.cdiscard').onclick = discardAndClose;
   $('.ccancel').onclick = () => showCloseModal(false);
   cmodal.addEventListener('mousedown', e => { if (e.target === cmodal) showCloseModal(false); });
-  document.addEventListener('keydown', e => {
+  pageOn('keydown', e => {
     if (cmodal.hidden) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); showCloseModal(false); }
     else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); saveAndClose(); }
@@ -1012,7 +1057,7 @@
   // 見たまま表示：動かす・色を変えるなど調整しているあいだ（と、手動でオンにしているあいだ）は、選択の枠・色づけ・つまみを消して四隅の印だけにする
   let asIs = localStorage.getItem(LS + 'asis') === '1', cleanOn = false, cleanT = 0;
   let cleanShade = false;   // 値を変えている間は、余白・内側の色づけ（変えている結果そのもの）は残す
-  function applyClean() { hostEl.classList.toggle('dt-clean', asIs || cleanOn); hostEl.classList.toggle('dt-asis', asIs); hostEl.classList.toggle('dt-shade', cleanOn && cleanShade && !asIs); }
+  function applyClean() { for (const x of [hostEl, ovlHost]) { x.classList.toggle('dt-clean', asIs || cleanOn); x.classList.toggle('dt-asis', asIs); x.classList.toggle('dt-shade', cleanOn && cleanShade && !asIs); } }
   let cleanUntil = 0, editPress = false;
   // 値を変えた直後・動かした（ドラッグ・矢印キー・大きさ/回転）直後は 3 秒（変え続ける間は数え直し）、ラベルや取っ手を隠して見たままに近くする（長いほうを優先）
   function cleanPulse(ms = 3000, shade = cleanShade) {
@@ -1022,9 +1067,9 @@
   }
   function cleanCancel() { clearTimeout(cleanT); cleanOn = false; cleanShade = false; cleanUntil = 0; applyClean(); }
   // ページ側（パネル以外）でマウスを押したら一度ふつうの表示に戻し、離したときに値が動いていれば（ドラッグ・大きさ・回転）3 秒隠す
-  addEventListener('mousedown', e => { editPress = !e.composedPath().includes(panel); if (editPress && cleanOn) cleanCancel(); }, true);
-  addEventListener('keydown', e => { if (e.key === 'Escape' && cleanOn) cleanCancel(); }, true);
-  addEventListener('mouseup', () => { if (editPress && cleanOn) setTimeout(() => cleanPulse(3000), 0); editPress = false; }, true);
+  pageWinOn('mousedown', e => { editPress = !e.composedPath().includes(panel); if (editPress && cleanOn) cleanCancel(); }, true);
+  pageWinOn('keydown', e => { if (e.key === 'Escape' && cleanOn) cleanCancel(); }, true);
+  pageWinOn('mouseup', () => { if (editPress && cleanOn) setTimeout(() => cleanPulse(3000), 0); editPress = false; }, true);
   function setAsIs(on) { asIs = !!on; localStorage.setItem(LS + 'asis', asIs ? '1' : '0'); applyClean(); setStatus(asIs ? '見たまま表示：オン（選択は四隅の印だけ）' : '見たまま表示：オフ', 'ok'); renderAll(); }
   applyClean();
   const authorInput = $('.author');
@@ -1071,7 +1116,7 @@
     $('.undo').disabled = !history.length;
   }
   function updateWidth() {
-    const w = window.innerWidth;
+    const w = PW.innerWidth;
     $('.width').textContent = `画面幅 ${w}px（${w < bp() ? 'SP' : 'PC'}）`;
   }
 
@@ -1259,7 +1304,7 @@
       if (!r.width || !r.height) continue;
       if (r.right < L || r.left > R || r.bottom < T || r.top > B) continue;   // 当たっていない
       if (!content && !(r.left >= L && r.right <= R && r.top >= T && r.bottom <= B && isBox(el))) continue;   // 枠は、四角にまるごと入っているときだけ
-      if (r.width * r.height > window.innerWidth * window.innerHeight * 0.5) continue;   // 画面の半分を超える大きな要素は選ばない
+      if (r.width * r.height > PW.innerWidth * PW.innerHeight * 0.5) continue;   // 画面の半分を超える大きな要素は選ばない
       const cs = gcs(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
       hits.push(el);
@@ -1398,7 +1443,7 @@
     let els = [];
     try { els = [...document.querySelectorAll(sel)].filter(e => e !== hostEl && !hostEl.contains(e)); } catch {}
     if (!els.length) return false;
-    const pageArea = Math.max(document.documentElement.scrollWidth, innerWidth) * Math.max(document.documentElement.scrollHeight, innerHeight);
+    const pageArea = Math.max(document.documentElement.scrollWidth, PW.innerWidth) * Math.max(document.documentElement.scrollHeight, PW.innerHeight);
     const big = els.some(e => /^(BODY|MAIN|HTML)$/i.test(e.tagName) || (() => { const r = e.getBoundingClientRect(); return r.width * r.height > pageArea / 2; })());
     if (big) { setStatus('大きなまとまりは Delete では消せません（AI に頼んでください）', 'err'); return true; }
     const g = scopeGroup();
@@ -1716,7 +1761,7 @@
     if (x === 0 && y === 0 && selected && gcs(selected).translate !== 'none' && gcs(selected).translate !== '0px') setProp('translate', '0px 0px', sel);
     // 移動は見た目の確認用（translate）。保存すると AI への「位置の反映」依頼になり、AI がレスポンシブを保つ形で本体CSSに直す
     const r = rules[media][sel];
-    if (r) { if (r.translate) r.__move = { vw: window.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
+    if (r) { if (r.translate) r.__move = { vw: PW.innerWidth, x: round(x), y: round(y) }; else delete r.__move; }
     // 文字の一部（span など display:inline）は translate が効かないので、動かすときだけ inline-block にする（自動で付けた印を残す）
     const mark = rr => (rr && rr.__auto || []).find(a => a.src === sel && a.props.includes('display') && a.kind === 'move');
     if (r && r.translate) {
@@ -2243,7 +2288,7 @@
     const overridden = textEls.some(e => { const c = gcs(e); return c.fontSize !== pcs.fontSize || c.color !== pcs.color; });
     if (overridden)
       main.append(h('div', { class: 'warn' }, '文字はこの要素の中の別の要素に入っています。文字の大きさや色を変えても見た目が変わらないときは、文字を直接クリックして選んでください。'));
-    const vw = window.innerWidth;
+    const vw = PW.innerWidth;
     const pvSeen = pvOpen && pvShown().find(v => v.loaded && (v.w >= bp() ? 'pc' : 'sp') === media);
     if (media !== 'all' && pvSeen && (vw >= bp() ? 'pc' : 'sp') !== media) main.append(h('div', { class: 'hint', style: 'font-size:11px;margin:4px 0' }, `${media === 'sp' ? 'SP' : 'PC'}だけの調整は、右の${pvSeen.name}表示（${pvSeen.w}px）で確認できます`));
     else if (media === 'sp' && vw >= bp()) main.append(h('div', { class: 'warn' }, `「SPだけ」の調整は画面幅 ${bp() - 1}px 以下で見えます。今は ${vw}px なので、DevTools のスマホ表示などで確認してください。`));
@@ -2577,11 +2622,11 @@
     const w = parseFloat(cs.width), hh = parseFloat(cs.height);
     if (!(w > 0 && hh > 0)) return null;
     let ox, oy, cw, ch;
-    if (cs.position === 'fixed') { ox = 0; oy = 0; cw = innerWidth; ch = innerHeight; }
+    if (cs.position === 'fixed') { ox = 0; oy = 0; cw = PW.innerWidth; ch = PW.innerHeight; }
     else {
       let cb = el;
       while (cb && cb !== document.documentElement && getComputedStyle(cb).position === 'static') cb = cb.parentElement;
-      if (!cb || cb === document.documentElement) { ox = -scrollX; oy = -scrollY; cw = document.documentElement.clientWidth; ch = innerHeight; }
+      if (!cb || cb === document.documentElement) { ox = -PW.scrollX; oy = -PW.scrollY; cw = document.documentElement.clientWidth; ch = PW.innerHeight; }
       else { const r = cb.getBoundingClientRect(); ox = r.left + cb.clientLeft; oy = r.top + cb.clientTop; cw = cb.clientWidth; ch = cb.clientHeight; }
     }
     const hr = el.getBoundingClientRect();
@@ -2716,14 +2761,14 @@
     main.append(h('div', { class: 'hint', style: 'font-size:10px' }, '図形のまわりをドラッグ・矢印キーで動かせます（Shift＝10px）。もとの書き方が % なら % のまま動かします。'));
   }
   let psDrag = null;
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (e.button !== 0 || !psOk() || tab !== 'element' || collapsed || editing || inPanel(e) || groupAdding || rangeMode || textMode) return;
     const b = psBox(selected, selPs);
     if (!b || !(e.clientX >= b.left && e.clientX <= b.left + b.width && e.clientY >= b.top && e.clientY <= b.top + b.height)) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     psDrag = { mx: e.clientX, my: e.clientY, b, spec: psSpec(selected, selPs), psel: pseudoSel(currentSelector(), selPs), moved: false };
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!psDrag) return;
     const dx = e.clientX - psDrag.mx, dy = e.clientY - psDrag.my;
     if (!psDrag.moved && Math.hypot(dx, dy) < 4) return;
@@ -2733,7 +2778,7 @@
     if (lock !== 'x' && Math.abs(dy) >= 0.5) psPosWrite('y', psDrag.b.t + dy, psDrag.b, psDrag.spec, psDrag.psel);
     updateBoxes();
   }, true);
-  document.addEventListener('mouseup', () => {
+  pageOn('mouseup', () => {
     if (!psDrag) return;
     if (psDrag.moved) { suppressClick = true; renderAll(); }
     psDrag = null; updateBoxes();
@@ -3087,7 +3132,7 @@
     if (!a || a === document.body || a === document.documentElement || /^(MAIN|SECTION|ARTICLE|HEADER|FOOTER|NAV|ASIDE|FORM|TABLE)$/i.test(a.tagName)) return el;
     if (a.querySelector(BLOCKY) || a.querySelector('input, textarea, select, button, svg, video, canvas, iframe')) return el;   // 文字だけの親に限る
     const r = a.getBoundingClientRect();
-    if (!(a.textContent || '').trim() || r.width * r.height > window.innerWidth * window.innerHeight * 0.5) return el;
+    if (!(a.textContent || '').trim() || r.width * r.height > PW.innerWidth * PW.innerHeight * 0.5) return el;
     return a;
   }
   const EDIT_HINT = 'Enter で改行／⌘Enter か枠の外クリックで確定／Esc で取り消し';
@@ -3097,12 +3142,12 @@
     const r = editing.el.getBoundingClientRect();
     lb.style.display = 'block';
     const w = lb.offsetWidth;
-    lb.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.right - w)) + 'px';
-    lb.style.top = (r.top - 28 < 4 ? Math.min(r.bottom + 6, innerHeight - 28) : r.top - 28) + 'px';
+    lb.style.left = Math.max(4, Math.min(PW.innerWidth - w - 4, r.right - w)) + 'px';
+    lb.style.top = (r.top - 28 < 4 ? Math.min(r.bottom + 6, PW.innerHeight - 28) : r.top - 28) + 'px';
   }
   // 改行（<br>）を、見た目に出る場所へ入れる：inline-block の要素の端なら、その要素の外（前／後ろ）に。途中ならその場に
   function insertBreak() {
-    const root = editing.el, sel = window.getSelection();
+    const root = editing.el, sel = PW.getSelection();
     if (!sel.rangeCount || !root.contains(sel.anchorNode)) return;
     const range = sel.getRangeAt(0);
     if (!range.collapsed) range.deleteContents();
@@ -3176,7 +3221,7 @@
       try { const el = document.querySelector(t.selector); if (el && el.innerHTML === t.oldHTML) el.innerHTML = t.newHTML; } catch {}
     }
   }
-  document.addEventListener('dblclick', e => {
+  pageOn('dblclick', e => {
     if (tab !== 'element' || inPanel(e) || editing) return;
     if (cropping) { e.preventDefault(); e.stopPropagation(); return; }
     // 画像（背景画像の要素も）をダブルクリック → トリミング
@@ -3399,7 +3444,7 @@
     return [...out];
   }
   // 窓（スマホ・iPad）で選んだ対象なら、その窓の幅。それ以外はいまのページの幅
-  const viewW = () => (pvView && pvOpen && media === pvView.cls && pvView.v.col && selected === pvView.parentEl) ? pvView.v.w : window.innerWidth;
+  const viewW = () => (pvView && pvOpen && media === pvView.cls && pvView.v.col && selected === pvView.parentEl) ? pvView.v.w : PW.innerWidth;
   function unsavedNote(sel) {
     if (!sel) return '';
     const before = JSON.parse(savedRules);
@@ -3419,7 +3464,7 @@
       }
     }
     return parts.length ? `
-（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${viewW(sel)}px${viewW(sel) !== window.innerWidth ? `（${pvView.v.name}表示）` : ''} で確認）` : '';
+（パネルで調整中・未保存：${parts.join(' / ')}。画面幅 ${viewW(sel)}px${viewW(sel) !== PW.innerWidth ? `（${pvView.v.name}表示）` : ''} で確認）` : '';
   }
   // 未保存の調整を AI に渡す：保存はせず、画面には出し続ける（AI が確定させたら再読み込みで入れ替わる）
   function handOff(sel) {
@@ -3787,7 +3832,7 @@
 
   // ---------- 選択モード ----------
   const hoverBox = $('.hover'), selBox = $('.sel'), mBox = $('.sel-margin'), pBox = $('.sel-padding');
-  const inPanel = e => e.composedPath().includes(hostEl);
+  const inPanel = e => { const p = e.composedPath(); return p.includes(hostEl) || p.includes(ovlHost); };
   function place(el, box) {
     const r = boxRect(el);
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
@@ -4142,7 +4187,7 @@
       const hit = st.items.flatMap(it => [it.l, it.r].map(x => ({ d: x - edge0, at: x, it }))).filter(c => Math.abs(c.d) <= SNAP).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
       if (hit) {
         dx += hit.d;
-        const top = st.r.top, bot = st.r.bottom, gt = Math.max(0, Math.min(hit.it.t - scrollY, top)), gb = Math.min(innerHeight, Math.max(hit.it.b - scrollY, bot));
+        const top = st.r.top, bot = st.r.bottom, gt = Math.max(0, Math.min(hit.it.t - PW.scrollY, top)), gb = Math.min(PW.innerHeight, Math.max(hit.it.b - PW.scrollY, bot));
         Object.assign(gv.style, { display: 'block', left: Math.round(hit.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
       } else gv.style.display = 'none';
     } else if (H && !st.noSnap) gv.style.display = 'none';
@@ -4239,7 +4284,7 @@
     if (over.length) return over.reduce((a, b) => zOf(b) > zOf(a) || (zOf(b) === zOf(a) && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) ? b : a);
     if (MEDIA_TAGS.test(el.tagName)) return el;
     if ((el.innerText || '').trim()) return el;
-    const stack = doc.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== doc.documentElement && x !== doc.body);
+    const stack = doc.elementsFromPoint(e.clientX, e.clientY).filter(x => x !== hostEl && x !== ovlHost && x !== doc.documentElement && x !== doc.body);
     const m = stack.find(x => MEDIA_TAGS.test(x.tagName) || hasBg(x));
     if (m) return m.tagName === 'PICTURE' ? (m.querySelector('img') || m) : m;
     // pointer-events:none の画像は上の一覧に出ないので、その位置にある画像のうち後ろに書かれたもの（＝手前）を選ぶ
@@ -4396,7 +4441,7 @@
   }
   const pctPair = (v, def = 50) => { const a = String(v || '').trim().split(/\s+/); const n = x => (x && x.endsWith('%')) ? parseFloat(x) : ({ left: 0, top: 0, center: 50, right: 100, bottom: 100 }[x] ?? def); return [n(a[0]), n(a[1] ?? a[0])]; };
   let cropDrag = null;
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (!cropping || e.button !== 0 || inPanel(e)) return;
     if (!cropping.el.contains(e.target)) { endCrop(); return; }
     e.preventDefault(); e.stopPropagation();
@@ -4414,7 +4459,7 @@
     cropDrag = { mx: e.clientX, my: e.clientY, px, py, ow, oh, moved: false };
     document.documentElement.style.cursor = 'grabbing';
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!cropDrag) return;
     e.preventDefault(); e.stopPropagation();
     const dx = e.clientX - cropDrag.mx, dy = e.clientY - cropDrag.my;
@@ -4433,7 +4478,7 @@
     rh.querySelector('.rhsize').textContent = `位置 ${x}% ${y}%`;
     rh.classList.add('on');
   }, true);
-  document.addEventListener('mouseup', e => {
+  pageOn('mouseup', e => {
     if (!cropDrag) return;
     e.preventDefault(); e.stopPropagation();
     if (cropDrag.moved) suppressClick = true;
@@ -4441,7 +4486,7 @@
     cropDrag = null; rh.classList.remove('on');
     document.documentElement.style.cursor = 'grab';
   }, true);
-  document.addEventListener('keydown', e => {
+  pageOn('keydown', e => {
     if (cropping && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); e.stopImmediatePropagation(); endCrop(); return; }
     if (cropping && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(hostEl.shadowRoot.activeElement?.tagName || '') && !editing) {
       if (e.key === '+' || e.key === '=' || e.key === ';') { e.preventDefault(); e.stopImmediatePropagation(); cropZoomBy(1.1); }
@@ -4450,7 +4495,7 @@
     }
   }, true);
   // トリミング中、写真の上でホイール／トラックパッド（ピンチは ctrl 付きのホイール）→ 拡大縮小。ページはスクロールさせない
-  document.addEventListener('wheel', e => {
+  pageOn('wheel', e => {
     if (!cropping || inPanel(e) || !cropping.el.contains(e.target)) return;
     e.preventDefault(); e.stopPropagation();
     cropZoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)));
@@ -4468,11 +4513,11 @@
       if (axis === 'x' ? b.width > r.width + 4 : b.height > r.height + 4) return b;
       p = p.parentElement;
     }
-    return { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
+    return { left: 0, top: 0, right: PW.innerWidth, bottom: PW.innerHeight, width: PW.innerWidth, height: PW.innerHeight };
   }
   // 背景の色が切り替わる横の線（ページ上の y）。広い要素の背景の上端・下端と、縦グラデーションのくっきりした境目
   function colorEdges(skip) {
-    const ys = [], W = Math.min(300, innerWidth * .3);
+    const ys = [], W = Math.min(300, PW.innerWidth * .3);
     const opaque = cs => { const m = cs.backgroundColor.match(/rgba?\(([^)]+)\)/); const a = m ? m[1].split(',')[3] : null; return (m && (a === undefined || +a > 0.05)) || cs.backgroundImage !== 'none'; };
     for (const el of document.body.querySelectorAll('*')) {
       if (el === hostEl || hostEl.contains(el) || (skip && (skip === el || skip.contains(el))) || el.classList.contains('__dt-dropped')) continue;
@@ -4480,14 +4525,14 @@
       if (r.width < W || r.height < 8) continue;
       const cs = gcs(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || !opaque(cs)) continue;
-      ys.push(r.top + scrollY, r.bottom + scrollY);
-      for (const h of hardStops(el)) ys.push(r.top + scrollY + h.px);
+      ys.push(r.top + PW.scrollY, r.bottom + PW.scrollY);
+      for (const h of hardStops(el)) ys.push(r.top + PW.scrollY + h.px);
     }
     return [...new Set(ys.map(Math.round))].sort((a, b) => a - b);
   }
   // 横の吸着の相手：LP の内側の左右の余白（padding）の内側の端と、その外側の端。ページ上で幅のある要素と、動かす要素の親すべてから集める（1回のドラッグで1度だけ）
   function contentCols(skip, top, bottom) {
-    const out = new Map(), W = Math.min(300, innerWidth * .3);
+    const out = new Map(), W = Math.min(300, PW.innerWidth * .3);
     const anc = new Set(); for (let p = skip.parentElement; p && p !== document.documentElement; p = p.parentElement) anc.add(p);
     const add = (x, kind, t, b) => { const k = kind + Math.round(x); const o = out.get(k); if (o) { o.t = Math.min(o.t, t); o.b = Math.max(o.b, b); } else out.set(k, { x, kind, t, b }); };
     for (const el of [document.body, ...document.body.querySelectorAll('*')]) {
@@ -4499,7 +4544,7 @@
       if (!isAnc && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
       const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
       if (!(pl > 0 || pr > 0)) continue;
-      const t = r.top + scrollY, b = r.bottom + scrollY;
+      const t = r.top + PW.scrollY, b = r.bottom + PW.scrollY;
       add(r.left + (parseFloat(cs.borderLeftWidth) || 0) + pl, 'c', t, b);
       add(r.right - (parseFloat(cs.borderRightWidth) || 0) - pr, 'c', t, b);
       add(r.left, 'o', t, b); add(r.right, 'o', t, b);
@@ -4514,7 +4559,7 @@
     for (const el of document.body.querySelectorAll('*')) {
       if (el === hostEl || hostEl.contains(el) || SKIP_TAGS.test(el.tagName) || skip === el || skip.contains(el) || el.contains(skip) || el.closest('svg') && el.tagName !== 'svg') continue;
       const rr = el.getBoundingClientRect();
-      if (rr.width < 8 || rr.height < 8 || rr.width >= innerWidth - 2) continue;   // 画面いっぱいの区画などは相手にしない
+      if (rr.width < 8 || rr.height < 8 || rr.width >= PW.innerWidth - 2) continue;   // 画面いっぱいの区画などは相手にしない
       if (rr.bottom < r.top - 450 || rr.top > r.bottom + 450) continue;
       const cs = gcs(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
@@ -4532,7 +4577,7 @@
     }, null);
     const above = cand.filter(c => c.bottom <= r.top + 2 && ov(c) > -150).map(c => Object.assign(c, { gap: r.top - c.bottom }));
     const below = cand.filter(c => c.top >= r.bottom - 2 && ov(c) > -150).map(c => Object.assign(c, { gap: c.top - r.bottom }));
-    return [best(above), best(below)].filter(Boolean).map(({ c }) => ({ l: c.left, r: c.right, t: c.top + scrollY, b: c.bottom + scrollY }));
+    return [best(above), best(below)].filter(Boolean).map(({ c }) => ({ l: c.left, r: c.right, t: c.top + PW.scrollY, b: c.bottom + PW.scrollY }));
   }
   const itemCands = (items, left, right) => items.flatMap(it => {
     const col = { t: it.t, b: it.b }, cx = (it.l + it.r) / 2, w = right - left;
@@ -4548,7 +4593,7 @@
     const pick = cands => cands.reduce((best, c) => Math.abs(c.d) <= (c.t || SNAP) && (!best || Math.abs(c.d) < Math.abs(best.d)) ? c : best, null);
     let sx = pick([
       { d: px.left + px.width / 2 - (left + r0.width / 2), at: px.left + px.width / 2, t: SNAP_C },   // 親の中央
-      { d: innerWidth / 2 - (left + r0.width / 2), at: innerWidth / 2, t: SNAP_C },                    // 画面の中央
+      { d: PW.innerWidth / 2 - (left + r0.width / 2), at: PW.innerWidth / 2, t: SNAP_C },                    // 画面の中央
       { d: px.left - left, at: px.left },                                                   // 親の左端
       { d: px.right - (left + r0.width), at: px.right },                                    // 親の右端
       { d: -nx, at: r0.left - elDrag.x + r0.width / 2 },                                    // 元の位置（ずらす前）
@@ -4561,7 +4606,7 @@
       { d: py.bottom - (top + r0.height), at: py.bottom },
       { d: -ny, at: r0.top - elDrag.y + r0.height / 2 },
       // 背景の色が変わる線：要素の中央（強め）・上端・下端がその線に来たら止まる
-      ...elDrag.edges.map(Y => Y - scrollY).filter(y => y > -200 && y < innerHeight + 200).flatMap(y => [
+      ...elDrag.edges.map(Y => Y - PW.scrollY).filter(y => y > -200 && y < PW.innerHeight + 200).flatMap(y => [
         { d: y - (top + r0.height / 2), at: y, t: SNAP_C },
         { d: y - top, at: y },
         { d: y - (top + r0.height), at: y },
@@ -4572,7 +4617,7 @@
     if (sx) {
       nx += sx.d;
       // 余白の端に吸着したときの線は、その要素の縦の範囲（画面内）まで。それ以外は従来どおり
-      const c = sx.col, gt = c ? Math.max(0, Math.min(c.t - scrollY, top)) : Math.min(py.top, top), gb = c ? Math.min(innerHeight, Math.max(c.b - scrollY, top + r0.height)) : Math.min(py.top, top) + Math.max(py.height, r0.height);
+      const c = sx.col, gt = c ? Math.max(0, Math.min(c.t - PW.scrollY, top)) : Math.min(py.top, top), gb = c ? Math.min(PW.innerHeight, Math.max(c.b - PW.scrollY, top + r0.height)) : Math.min(py.top, top) + Math.max(py.height, r0.height);
       Object.assign(gv.style, { display: 'block', left: Math.round(sx.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
     } else gv.style.display = 'none';
     if (sy) { ny += sy.d; Object.assign(gh.style, { display: 'block', top: Math.round(sy.at) + 'px', left: Math.min(px.left, left) + 'px', width: Math.max(px.width, r0.width) + 'px' }); } else gh.style.display = 'none';
@@ -4597,7 +4642,7 @@
     }
     return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '/images/';
   };
-  document.addEventListener('dragover', e => {
+  pageOn('dragover', e => {
     if (!isFileDrag(e) || collapsed || inPanel(e)) return;
     e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
     const t = dropTarget(e);
@@ -4606,8 +4651,8 @@
     if (into) place(into, dropBox);
     dropBox.querySelector('.tag').textContent = t.tagName === 'IMG' ? 'ここに落とすと、この画像を差し替え' : into ? '選んでいる要素の中に置く' : 'ここに置く';
   }, true);
-  document.addEventListener('dragleave', e => { if (!e.relatedTarget) dropBox.style.display = 'none'; }, true);
-  document.addEventListener('drop', async e => {
+  pageOn('dragleave', e => { if (!e.relatedTarget) dropBox.style.display = 'none'; }, true);
+  pageOn('drop', async e => {
     if (!isFileDrag(e) || collapsed || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     dropBox.style.display = 'none';
@@ -4674,7 +4719,7 @@
     const pv = document.createElement('img');
     pv.src = up.url; pv.className = '__dt-dropped';
     pv.addEventListener('load', () => updateBoxes());
-    pv.style.cssText = `position:absolute;left:${e.clientX + scrollX}px;top:${e.clientY + scrollY}px;width:240px;max-width:40vw;height:auto;transform:translate(-50%,-50%);outline:2px solid #1f6feb;outline-offset:1px;z-index:2147483000;cursor:move;opacity:.95`;
+    pv.style.cssText = `position:absolute;left:${e.clientX + PW.scrollX}px;top:${e.clientY + PW.scrollY}px;width:240px;max-width:40vw;height:auto;transform:translate(-50%,-50%);outline:2px solid #1f6feb;outline-offset:1px;z-index:2147483000;cursor:move;opacity:.95`;
     document.body.append(pv);
     if (!chatRefs.some(r => r.el === box)) addChatRef(box, false, true);
     // 指示の文。置いた画像を動かすと、位置（左から○%・上から○%）も書き直す
@@ -4706,7 +4751,7 @@
 
   // 置いた画像（仮の表示）はドラッグで動かせる。離すと指示欄の位置も書き直す
   let pvDrag = null;
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     const p = e.button === 0 && e.target.closest && e.target.closest('.__dt-dropped');
     if (!p) return;
     if (p._text) showTbar(p);
@@ -4714,7 +4759,7 @@
     e.preventDefault(); e.stopPropagation();
     pvDrag = { p, mx: e.clientX, my: e.clientY, l: parseFloat(p.style.left), t: parseFloat(p.style.top), moved: false };
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!pvDrag) return;
     e.preventDefault(); e.stopPropagation();
     let dx = e.clientX - pvDrag.mx, dy = e.clientY - pvDrag.my;
@@ -4728,14 +4773,14 @@
       const best = [...colCands(pvDrag.colsRaw, left, left + w), ...itemCands(pvDrag.items, left, left + w)].reduce((b, c) => Math.abs(c.d) <= SNAP && (!b || Math.abs(c.d) < Math.abs(b.d)) ? c : b, null);
       if (best) {
         ddx = dx + best.d;
-        const c = best.col, r = p.getBoundingClientRect(), gt = Math.max(0, Math.min(c.t - scrollY, r.top)), gb = Math.min(innerHeight, Math.max(c.b - scrollY, r.bottom));
+        const c = best.col, r = p.getBoundingClientRect(), gt = Math.max(0, Math.min(c.t - PW.scrollY, r.top)), gb = Math.min(PW.innerHeight, Math.max(c.b - PW.scrollY, r.bottom));
         Object.assign(gv.style, { display: 'block', left: Math.round(best.at) + 'px', top: gt + 'px', height: gb - gt + 'px' });
       } else gv.style.display = 'none';
     } else gv.style.display = 'none';
     pvDrag.p.style.left = pvDrag.l + ddx + 'px'; pvDrag.p.style.top = pvDrag.t + dy + 'px';
     placePvHandles();
   }, true);
-  document.addEventListener('mouseup', e => {
+  pageOn('mouseup', e => {
     if (!pvDrag) return;
     e.preventDefault(); e.stopPropagation();
     hideGuides();
@@ -4762,7 +4807,7 @@
     if (!pv || !document.contains(pv)) { tbar.style.display = 'none'; return; }
     const r = pv.getBoundingClientRect();
     tbar.style.display = 'flex';
-    tbar.style.left = Math.max(4, Math.min(innerWidth - 260, r.left)) + 'px';
+    tbar.style.left = Math.max(4, Math.min(PW.innerWidth - 260, r.left)) + 'px';
     tbar.style.top = Math.max(4, r.top - 38) + 'px';
   }
   function showTbar(pv) {
@@ -4786,7 +4831,7 @@
     const pv = document.createElement('div');
     pv.className = '__dt-dropped __dt-text'; pv._text = true;
     pv.contentEditable = 'true'; pv.spellcheck = false;
-    pv.style.cssText = `position:absolute;left:${Math.round(x + scrollX)}px;top:${Math.round(y + scrollY)}px;width:240px;min-height:1.4em;box-sizing:border-box;padding:2px 4px;white-space:pre-wrap;word-break:break-word;outline:2px dashed #1f6feb;outline-offset:1px;z-index:2147483640;margin:0;`
+    pv.style.cssText = `position:absolute;left:${Math.round(x + PW.scrollX)}px;top:${Math.round(y + PW.scrollY)}px;width:240px;min-height:1.4em;box-sizing:border-box;padding:2px 4px;white-space:pre-wrap;word-break:break-word;outline:2px dashed #1f6feb;outline-offset:1px;z-index:2147483640;margin:0;`
       + `font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};line-height:${cs.lineHeight === 'normal' ? '1.6' : cs.lineHeight};letter-spacing:${cs.letterSpacing};color:${cs.color};text-align:left;`;
     document.body.append(pv);
     const ask = $('.asktext');
@@ -4830,7 +4875,7 @@
     showTbar(pv); updateBoxes();
     pv.focus();
   }
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (!textMode || e.button !== 0 || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     suppressClick = true;
@@ -4925,7 +4970,7 @@
         h('button', { class: 'btn small' + (reorderOn ? ' on' : ''), title: `ONの間は、カードをドラッグして好きな所に入れられます（Escで取り消し）。${note}`, onclick: () => { reorderOn = !reorderOn; renderAll(); } }, 'ドラッグで並べ替え')));
   }
   // ページ（パネルの外）を押したら、パネルの入力欄に残っているフォーカスを外す。残ったままだと、動かしたあとの矢印キー／Shift+矢印が入力欄に取られて、要素が動かない
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (e.button !== 0 || inPanel(e) || pickingForChat || editing) return;
     const a = shadow.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { a.blur(); try { window.focus(); } catch {} }
@@ -4947,7 +4992,7 @@
     return { seq, idx: seq.indexOf(best.k) + (after ? 1 : 0), r: best.r, horiz, after };
   }
   function roEnd() { roDrag = null; roBar.style.display = 'none'; document.documentElement.style.cursor = ''; }
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (!reorderOn || e.button !== 0 || inPanel(e) || editing || cropping || groupAdding || rangeMode || textMode || pickingForChat) return;
     const ctx = reorderCtx(); if (!ctx) return;
     const t = ctx.kids.find(k => k.contains(e.target) || inNoPointerBox(k, e));
@@ -4955,7 +5000,7 @@
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     roDrag = { ctx, set: ctx.els.includes(t) ? ctx.els : [t], mx: e.clientX, my: e.clientY, moved: false, slot: null };
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!roDrag) return;
     if (!roDrag.moved && Math.hypot(e.clientX - roDrag.mx, e.clientY - roDrag.my) < 4) return;
     roDrag.moved = true; e.preventDefault(); e.stopPropagation(); hoverBox.style.display = 'none';
@@ -4966,7 +5011,7 @@
     if (sl.horiz) Object.assign(roBar.style, { display: 'block', width: '4px', height: r.height + 'px', left: (sl.after ? r.right + g : r.left - g - 4) + 'px', top: r.top + 'px' });
     else Object.assign(roBar.style, { display: 'block', height: '4px', width: r.width + 'px', top: (sl.after ? r.bottom + g : r.top - g - 4) + 'px', left: r.left + 'px' });
   }, true);
-  document.addEventListener('mouseup', e => {
+  pageOn('mouseup', e => {
     if (!roDrag) return;
     const d = roDrag, sl = d.slot; roEnd();
     if (!d.moved) return;
@@ -4976,24 +5021,24 @@
     const seq = sl.seq.slice(); seq.splice(sl.idx, 0, ...ordered);
     applyReorder(d.ctx, seq);
   }, true);
-  document.addEventListener('keydown', e => { if (roDrag && e.key === 'Escape') { if (roDrag.moved) suppressClick = true; e.preventDefault(); e.stopPropagation(); roEnd(); } }, true);
+  pageOn('keydown', e => { if (roDrag && e.key === 'Escape') { if (roDrag.moved) suppressClick = true; e.preventDefault(); e.stopPropagation(); roEnd(); } }, true);
   // 選択モード中に、選んでいる要素を押したままドラッグ → 位置をずらす（translate）。少しだけの動きはクリック扱い
   let elDrag = null, suppressClick = false;
   // 範囲選択・要素の移動・選択モード中は、画像や文字をブラウザが「つかんで運ぶ」動きを止める
-  document.addEventListener('dragstart', e => { if (rangeMode || elDrag || selecting || canDrag(e)) e.preventDefault(); }, true);
-  document.addEventListener('mousedown', e => {
+  pageOn('dragstart', e => { if (rangeMode || elDrag || selecting || canDrag(e)) e.preventDefault(); }, true);
+  pageOn('mousedown', e => {
     if (!rangeMode || e.button !== 0 || inPanel(e)) return;
     e.preventDefault(); e.stopPropagation();
     rangeStart = { x: e.clientX, y: e.clientY };
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!rangeMode || !rangeStart) return;
     e.preventDefault();
     const b = $('.rangebox');
     Object.assign(b.style, { display: 'block', left: Math.min(rangeStart.x, e.clientX) + 'px', top: Math.min(rangeStart.y, e.clientY) + 'px',
       width: Math.abs(e.clientX - rangeStart.x) + 'px', height: Math.abs(e.clientY - rangeStart.y) + 'px' });
   }, true);
-  document.addEventListener('mouseup', e => {
+  pageOn('mouseup', e => {
     if (!rangeMode || !rangeStart) return;
     e.preventDefault(); e.stopPropagation();
     const st = rangeStart; rangeStart = null;
@@ -5003,7 +5048,7 @@
     const els = pickInRect(st.x, st.y, e.clientX, e.clientY, !e.altKey);   // Option（Alt）を押していれば枠は無視して文字・画像だけ
     const wasComposing = composing();
     rangeMode = false; document.documentElement.style.cursor = ''; document.documentElement.style.userSelect = '';
-    try { window.getSelection().removeAllRanges(); } catch {}
+    try { PW.getSelection().removeAllRanges(); } catch {}
     selectMany(els);
     if (els.length) { if (els.length === 1) addChatRef(els[0], false, wasComposing); else addChatRefMany(els, wasComposing); }
   }, true);
@@ -5013,7 +5058,7 @@
   // 動かす対象のセレクタ。「要素」タブ以外（AIへの依頼・全体）でも、選んでいる枠が出ているあいだは動かせる（ctlSel は「要素」タブを描いたときだけ更新されるため、他のタブでは現在の選択から作る）
   const dragSelector = () => tab === 'element' ? ctlSel : (tab !== 'group' && selected && document.contains(selected) ? (isMulti() ? multiSelector() : currentSelector()) : null);
   const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab !== 'group' && selected && dragSelector() && !collapsed && !inPanel(e) && inSelection(e.target, e);
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (e.button !== 0 || !canDrag(e)) return;
     e.preventDefault();   // 文字が選択されないように
     // パネルの指定が無いときは、ページ自身の CSS の translate から始める（0 から始めると、つかんだ瞬間に元の位置へ跳ぶ）
@@ -5032,7 +5077,7 @@
     if (!alt) ({ x: nx, y: ny } = snapMove(nx, ny, lock)); else hideGuides();   // Alt を押している間は吸着しない
     setTranslate(nx, ny, elDrag.sel);
   }
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (!elDrag) return;
     const dx = e.clientX - elDrag.mx, dy = e.clientY - elDrag.my;
     if (!elDrag.moved && Math.hypot(dx, dy) < 4) return;
@@ -5042,7 +5087,7 @@
     elDrag.pend = { dx, dy, shift: e.shiftKey, alt: e.altKey };
     if (!elDrag.raf) elDrag.raf = requestAnimationFrame(elDragApply);
   }, true);
-  document.addEventListener('mouseup', () => {
+  pageOn('mouseup', () => {
     if (!elDrag) return;
     if (elDrag.raf) cancelAnimationFrame(elDrag.raf);
     elDragApply();
@@ -5050,7 +5095,7 @@
     hideGuides();
     elDrag = null;
   }, true);
-  document.addEventListener('mousemove', e => {
+  pageOn('mousemove', e => {
     if (elDrag) return;
     if (!inPanel(e)) {
       const over = canDrag(e);
@@ -5063,7 +5108,7 @@
     if (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body) place(el, hoverBox);
   }, true);
   // 文章の編集中に、編集している枠の外（パネル以外）を押したら、選択モードの ON/OFF に関係なく確定するだけ（同じクリックで要素は選ばない）
-  document.addEventListener('mousedown', e => {
+  pageOn('mousedown', e => {
     if (!editing || e.button !== 0 || inPanel(e) || editing.el.contains(e.target)) return;
     e.preventDefault(); e.stopPropagation();
     editing.el.blur();   // → commitEdit
@@ -5074,9 +5119,9 @@
     if (editing && editing.el.contains(e.target)) return;
     if ((selecting || groupAdding || pickingForChat) && !inPanel(e)) { e.preventDefault(); e.stopPropagation(); }
   };
-  document.addEventListener('mousedown', block, true);
-  document.addEventListener('mouseup', block, true);
-  document.addEventListener('click', e => {
+  pageOn('mousedown', block, true);
+  pageOn('mouseup', block, true);
+  pageOn('click', e => {
     if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }   // ドラッグの直後はクリックにしない
     if (pickingForChat && !inPanel(e)) {   // チャットで要素を指す：クリックした要素に番号を付けて文章に入れる（Shift＋クリックで同じ種類すべて）
       e.preventDefault(); e.stopPropagation();
@@ -5121,7 +5166,7 @@
     addChatRef(el, false, wasComposing, selPs);
     if (behind) setStatus(`後ろの要素を選びました（⌘＋クリックでさらに奥へ）：${selPs ? describe(el) + 'の' + PS_LAB[selPs] : describe(el)}`, 'ok');
   }, true);
-  document.addEventListener('keydown', e => {
+  pageOn('keydown', e => {
     if (editing) return;   // 文章の編集中はキーをそのまま文章に
     if (psOk() && tab === 'element' && !collapsed && !groupAdding) {   // 図形（飾り）を選んでいる間は、矢印キーでその図形を動かす
       const a = shadow.activeElement, inF = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
@@ -5172,7 +5217,7 @@
     // ⌘C / Ctrl+C：選んでいる要素の文字をコピー（入力欄・文字を選択中は普通のコピーのまま）
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && !collapsed && (selected || isMulti()) && !typing
       && !(document.activeElement && document.activeElement.isContentEditable && document.activeElement !== hostEl)
-      && !(window.getSelection && String(window.getSelection()).length)) { e.preventDefault(); copySelectedText(); }
+      && !(PW.getSelection && String(PW.getSelection()).length)) { e.preventDefault(); copySelectedText(); }
     const altC = e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC';
     // V だけで選択モードの切り替え（Figma と同じ）。入力欄・文章の編集中は普通に「v」が入る
     const editable = (() => { const a = document.activeElement; return a && a.isContentEditable && a !== hostEl; })();
@@ -5195,6 +5240,7 @@
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
     if (!collapsed && !typing && !editable && !e.isComposing) {
       if (plain && e.code === 'KeyT') { e.preventDefault(); e.stopPropagation(); setTextMode(!textMode); return; }
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); e.stopPropagation(); devToggle(); return; }
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyW') { e.preventDefault(); e.stopPropagation(); setAsIs(!asIs); return; }
       if (plain && e.code === 'KeyQ') { e.preventDefault(); e.stopPropagation(); setRangeMode(!rangeMode); return; }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyA') {
@@ -5211,7 +5257,7 @@
       setZ(ctlSel, e.code === 'BracketRight' ? (e.shiftKey ? 'top' : 'up') : (e.shiftKey ? 'bottom' : 'down'));
     }
   }, true);
-  window.addEventListener('scroll', () => requestAnimationFrame(updateBoxes), true);
+  pageWinOn('scroll', () => requestAnimationFrame(updateBoxes), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });
   let skipUnloadWarn = false;
   window.addEventListener('beforeunload', e => { if (isDirty() && !skipUnloadWarn) { e.preventDefault(); e.returnValue = ''; } });
@@ -5463,7 +5509,7 @@
   function setMedia(k) {
     media = k; renderAll();
     if (k === 'all') return;
-    const mine = window.innerWidth >= bp() ? 'pc' : 'sp';
+    const mine = PW.innerWidth >= bp() ? 'pc' : 'sp';
     if (k === mine) return;
     const bpv = +config.breakpoint || 768;
     if (!pvOpen) { if (!pvShown().some(d => (d.w >= bpv ? 'pc' : 'sp') === k)) { pvShow = k === 'sp' ? 'ph' : 'ip'; pvSave(); } pvToggle(true); }
@@ -5491,7 +5537,7 @@
   }
   // スクロール連動：画面の上端（固定ヘッダーの下）にある要素から、id・section などの区切りまでたどり、その中の進み具合を送る
   function pvAnchor() {
-    const x = Math.round(innerWidth / 2);
+    const x = Math.round(PW.innerWidth / 2);
     const skip = e => e === hostEl || hostEl.contains(e);
     let top = 0;
     for (const e of document.elementsFromPoint(x, 2)) {
@@ -5499,14 +5545,14 @@
       const pos = gcs(e).position;
       if (pos === 'fixed' || pos === 'sticky') top = Math.max(top, e.getBoundingClientRect().bottom);
     }
-    const y = Math.min(Math.round(top) + 2, innerHeight - 1);
+    const y = Math.min(Math.round(top) + 2, PW.innerHeight - 1);
     let el = document.elementsFromPoint(x, y).find(e => !skip(e) && e !== document.documentElement && e !== document.body) || null;
     for (; el && el !== document.body; el = el.parentElement) if (el.id || /^(SECTION|HEADER|FOOTER|ARTICLE)$/.test(el.tagName)) break;
     if (!el || el === document.body) return { selector: null, progress: 0, ratio: pvRatio() };
     const r = el.getBoundingClientRect();
     return { selector: uniqueSelector(el), progress: r.height ? Math.max(0, Math.min(1, -r.top / r.height)) : 0, ratio: pvRatio() };
   }
-  const pvRatio = () => { const m = document.documentElement.scrollHeight - innerHeight; return m > 0 ? Math.max(0, Math.min(1, scrollY / m)) : 0; };
+  const pvRatio = () => { const m = document.documentElement.scrollHeight - PW.innerHeight; return m > 0 ? Math.max(0, Math.min(1, PW.scrollY / m)) : 0; };
   function pvScrollSend() {
     if (!pvOpen || !pvSync) return;
     const live = pvLive(); if (!live.length) return;
@@ -5570,9 +5616,98 @@
   });
   window.addEventListener('resize', () => pvLayout());
 
+  // ---------- 端末表示（検証ツールのように、画面全体をスマホ・iPad の幅に切り替える）----------
+  // ページを iframe に入れ、調整の仕組み（選ぶ・動かす・つまみ・キー・Delete・文字の編集）は PC のページと同じものがその iframe の中のページを直接操作する。
+  // 調整パネルは親の画面に残り、枠・つまみ・ガイドは iframe の中に重ねる（pageOn で登録したイベントは、両方の画面に付く）
+  const DEV_PRE = [[375, 667, 'iPhone SE'], [390, 844, 'iPhone'], [399, 844, '399'], [430, 932, '大きいiPhone'], [768, 1024, 'iPad'], [820, 1180, 'iPad Air'], [1024, 1366, 'iPad Pro']];
+  const devEl = $('.dev'), devBox = $('.devbox'), devWrap = $('.devwrap'), devArea = $('.devarea');
+  var devOn = false;
+  let devW = Math.max(200, Math.min(3000, +localStorage.getItem(LS + 'dev-w') || 390)), devH = Math.max(200, Math.min(4000, +localStorage.getItem(LS + 'dev-h') || 844));
+  let devFit = localStorage.getItem(LS + 'dev-fit') !== '0', devFrame = null, devTopLive = null, devTimer = 0, devScale = 1;
+  const devPre = $('.devpre');
+  for (const [w, hh, label] of DEV_PRE) devPre.append(h('button', { 'data-w': w, 'data-h': hh, title: `${label}（${w}×${hh}）`, onclick: () => { devW = w; devH = hh; devSave(); devLayout(); } }, String(w)));
+  const devSave = () => { localStorage.setItem(LS + 'dev-w', devW); localStorage.setItem(LS + 'dev-h', devH); localStorage.setItem(LS + 'dev-fit', devFit ? '1' : '0'); };
+  function devLayout() {
+    if (!devOn) return;
+    // 調整パネルの横（空いている側）に、端末の画面を中央寄せで置く
+    let l = 0, r = 0;
+    if (!collapsed && panel.offsetWidth) { const pr = panel.getBoundingClientRect(); if (pr.left + pr.width / 2 < window.innerWidth / 2) l = Math.max(0, pr.right + 6); else r = Math.max(0, window.innerWidth - pr.left + 6); }
+    devArea.style.left = l + 'px'; devArea.style.right = r + 'px';
+    const aw = devArea.clientWidth - 24, ah = devArea.clientHeight - 24;
+    devScale = devFit ? Math.max(0.2, Math.min(1, aw / devW, ah / devH)) : 1;
+    devWrap.style.width = Math.round(devW * devScale) + 'px'; devWrap.style.height = Math.round(devH * devScale) + 'px';
+    devBox.style.width = devW + 'px'; devBox.style.height = devH + 'px'; devBox.style.transform = devScale < 1 ? `scale(${devScale})` : '';
+    $('.devw').value = devW; $('.devh').value = devH; $('.devfit').checked = devFit;
+    for (const b of devPre.children) b.classList.toggle('on', +b.dataset.w === devW && +b.dataset.h === devH);
+    const iw = devFrame && devFrame.contentWindow ? devFrame.contentWindow.innerWidth : devW;
+    $('.devinfo').textContent = `${iw}px・${iw >= bp() ? 'PC' : 'SP'}の調整が効く幅${devScale < 1 ? '・' + Math.round(devScale * 100) + '% で表示中' : ''}`;
+    if (pageFrame) { updateWidth(); updateBoxes(); }
+  }
+  // iframe のページを「調整する画面」にする
+  function devAttach() {
+    if (!devOn || !devFrame) return;
+    const win = devFrame.contentWindow, doc = win && win.document;
+    if (!doc || !doc.body) return;
+    if (pageFrame && pageFrame.doc !== doc) devUnhook();
+    if (pageFrame && pageFrame.doc === doc) return;
+    clearSelection(true);
+    if (!devTopLive) devTopLive = liveStyle;
+    liveStyle = null; fontLinks.clear();
+    pageFrame = { doc, win }; document = doc; PW = win;
+    for (const r of pageRegs) (r.w ? win : doc).addEventListener(r.type, r.fn, r.opts);
+    const sm = doc.createElement('style'); sm.textContent = 'html{scroll-behavior:auto!important}'; doc.head.append(sm);
+    overridesLink = null; disableFileOverrides();
+    doc.documentElement.append(ovlHost);
+    setSelecting(selecting);
+    applyLive();
+    pvView = null; media = mediaForWidth();
+    devLayout(); renderAll(); updateBoxes();
+  }
+  function devUnhook() {
+    if (!pageFrame) return;
+    for (const r of pageRegs) { try { (r.w ? pageFrame.win : pageFrame.doc).removeEventListener(r.type, r.fn, r.opts); } catch {} }
+    pageFrame = null;
+  }
+  function devToggle(on = !devOn) {
+    if (on === devOn) return;
+    if (on) {
+      if (pvOpen) pvToggle(false);
+      devOn = true; localStorage.setItem(LS + 'dev-on', '1');
+      $('.devbtn').classList.add('on'); devEl.hidden = false;
+      const u = new URL(location.href); u.searchParams.set('dt-device', '1');
+      devFrame = h('iframe', { title: '端末表示（調整する画面）' });
+      devFrame.addEventListener('load', () => setTimeout(devAttach, 30));
+      devBox.append(devFrame);
+      devFrame.src = u.pathname + u.search + u.hash;
+      devLayout(); clearInterval(devTimer); devTimer = setInterval(devLayout, 500);
+      setStatus(`端末表示にしました（${devW}×${devH}）。PC のページは隠れています。もう一度 Shift+D で PC に戻ります。`, 'ok');
+    } else {
+      clearSelection(true);
+      devUnhook();
+      document = TOPDOC; PW = window;
+      devOn = false; localStorage.setItem(LS + 'dev-on', '0'); clearInterval(devTimer);
+      if (devFrame) { devFrame.remove(); devFrame = null; }
+      devEl.hidden = true; $('.devbtn').classList.remove('on');
+      liveStyle = devTopLive; devTopLive = null; fontLinks.clear();
+      overridesLink = null; disableFileOverrides();
+      document.documentElement.append(ovlHost);
+      setSelecting(selecting);
+      pvView = null; media = mediaForWidth();
+      applyLive(); updateWidth(); renderAll(); updateBoxes();
+      setStatus('PC 表示に戻りました。', 'ok');
+    }
+  }
+  $('.devbtn').onclick = () => devToggle();
+  $('.devexit').onclick = () => devToggle(false);
+  $('.devw').addEventListener('change', e => { devW = Math.max(200, Math.min(3000, Math.round(+e.target.value) || devW)); devSave(); devLayout(); });
+  $('.devh').addEventListener('change', e => { devH = Math.max(200, Math.min(4000, Math.round(+e.target.value) || devH)); devSave(); devLayout(); });
+  $('.devfit').addEventListener('change', e => { devFit = e.target.checked; devSave(); devLayout(); });
+  window.addEventListener('resize', () => devLayout());
+
   // ---------- 起動 ----------
   async function init() {
     document.body.append(hostEl);
+    document.documentElement.append(ovlHost);
     layout();
     try {
       const res = await fetch(API + '/__tuner/state');
@@ -5589,7 +5724,8 @@
       disableFileOverrides();
       applyPendingTexts();
       applyLive();
-      if (pvOpen) pvToggle(true); else $('.pvbtn').classList.remove('on');
+      if (localStorage.getItem(LS + 'dev-on') === '1') devToggle(true);
+      else if (pvOpen) pvToggle(true); else $('.pvbtn').classList.remove('on');
       setStatus(s.overridesFound ? '' : `${config.overrides} はまだありません。保存すると作られます（HTMLに読み込みタグがあるか AI に確認してもらってください）。`);
     } catch (e) {
       setStatus('design-tuner のサーバーにつながりません: ' + e.message, 'err');
