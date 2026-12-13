@@ -4125,10 +4125,18 @@
     Object.assign(botNode.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + selected.clientTop + selected.clientHeight - info.N + 'px' });
   }
   let bandDrag = null;
+  // 色の境目のつまみを出す相手：選んだ要素自身に境目があればその要素、なければ親をさかのぼって最初に境目のある要素（セクションの中の .wrap などを選んでいても、親セクションの帯を動かせる）
+  function bandHost(el) {
+    if (!el) return null;
+    if (hardStops(el).length) return el;
+    for (let a = el.parentElement, d = 0; a && a !== document.body && a !== document.documentElement && d < 6; a = a.parentElement, d++) if (hardStops(a).length) return a;
+    return null;
+  }
   function placeBands() {
     const el = selected;
     const ok = el && document.contains(el) && ctlSel && tab === 'element' && !editing && !collapsed && !isMulti() && !cropping;
-    const stops = ok ? hardStops(el) : [];
+    const host = ok ? bandHost(el) : null;
+    const stops = host ? hardStops(host) : [];
     if (bandDrag && bandDrag.stops && !ok) bandDrag = null;
     while (bandEls.length < stops.length) {
       const i = bandEls.length;
@@ -4136,8 +4144,9 @@
       node._lab = lab;
       node.addEventListener('pointerdown', e => {
         if (e.button !== 0 || !selected || !ctlSel) return;
-        const cur = hardStops(selected)[i]; if (!cur) return;
-        bandDrag = { i, y0: e.clientY, v0: cur.px, bg0: cur.bg, name: bandVarFor(selected, cur.px), sel: ctlSel };
+        const host = bandHost(selected); if (!host) return;
+        const cur = hardStops(host)[i]; if (!cur) return;
+        bandDrag = { i, y0: e.clientY, v0: cur.px, bg0: cur.bg, name: bandVarFor(host, cur.px), sel: host === selected ? ctlSel : uniqueSelector(host) };
         node.setPointerCapture(e.pointerId); node.classList.add('on'); lab.textContent = `色の境目 ${cur.px}px`;
         e.preventDefault(); e.stopPropagation();
       });
@@ -4161,11 +4170,12 @@
       node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
       bandEls.push(node); bandsEl.append(node);
     }
-    const r = ok ? boxRect(el) : null;
-    placeBottomBand(ok, r);
+    placeBottomBand(ok, ok ? boxRect(el) : null);
+    const r = host ? boxRect(host) : null;
     bandEls.forEach((node, i) => {
       if (!r || !stops[i]) { node.style.display = 'none'; return; }
-      Object.assign(node.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + el.clientTop + stops[i].px + 'px' });
+      node.title = host !== el ? `親（${describe(host)}）の色の境目：ドラッグで動かす（Shift で10px ずつ）` : 'ドラッグで色の境目を動かす（Shift で10px ずつ）';
+      Object.assign(node.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: r.top + host.clientTop + stops[i].px + 'px' });
     });
   }
   // ---------- 選んだ要素の端のつまみで大きさを変える（画像は縦横比そのまま） ----------
