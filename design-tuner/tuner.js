@@ -5538,6 +5538,8 @@
     if (pickingForChat) { addChatRef(mine, shift); return; }
     if (groupAdding) { toggleMember(mine, shift); return; }
     if (shift) { shiftToggle(mine); return; }
+    // 並べ表示の窓で要素を選んだら、その窓の幅の「端末表示」に切り替えて、同じ要素を選ぶ（端末表示は PC と同じ操作：動かす・大きさ・矢印・Delete などがそのまま使える）
+    devFromPreview(v, uniqueSelector(el), pathOf(el)); return;
     if (mine !== selected) pushSel();
     selected = mine; scope = 'one'; childTrail = []; multiSel = [];
     const bpv = +config.breakpoint || 768;
@@ -5750,6 +5752,7 @@
     applyLive();
     pvView = null; media = mediaForWidth();
     devLayout(); renderAll(); updateBoxes();
+    devSelectPending();
   }
   function devUnhook() {
     if (!pageFrame) return;
@@ -5791,6 +5794,23 @@
   $('.devh').addEventListener('change', e => { devH = Math.max(200, Math.min(4000, Math.round(+e.target.value) || devH)); devSave(); devLayout(); });
   $('.devfit').addEventListener('change', e => { devFit = e.target.checked; devSave(); devLayout(); });
   window.addEventListener('resize', () => devLayout());
+
+  let devPending = null;
+  function devFromPreview(v, sel, path) {
+    devW = v.w; const pre = DEV_PRE.find(p => p[0] === v.w); devH = pre ? pre[1] : (v.w >= 700 ? 1024 : 844); devSave();
+    devPending = { sel, path };
+    devToggle(true);
+  }
+  function devSelectPending() {
+    const p = devPending; devPending = null;
+    if (!p) return;
+    const el = findEl(document, p.sel, p.path); if (!el) return;
+    selected = el; scope = defaultScope(el); childTrail = []; multiSel = []; selPs = null; selPsHost = null; pvView = null;
+    media = mediaForWidth(); tab = 'element'; hoverBox.style.display = 'none';
+    try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
+    renderAll(); updateBoxes();
+    setStatus(`端末表示（${devW}px）で選びました：${describe(el)}。PC と同じ操作で動かす・大きさを変えられます。`, 'ok');
+  }
 
   // ---------- 起動 ----------
   async function init() {
