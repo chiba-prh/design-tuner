@@ -1132,7 +1132,7 @@
     else if (tab === 'tool') renderToolRequests();
     else renderRequests();
     $('.ask').style.display = tab === 'tool' ? 'none' : '';   // ツール改善タブは専用の欄で送る
-    updateFooter(); updateWidth(); updateAskTo();
+    updateFooter(); updateWidth(); updateAskTo(); syncSlidePin();
     renderLayers();
   }
 
@@ -2284,6 +2284,9 @@
         h('button', { class: 'btn', onclick: () => selectParent() }, '↑ 親要素を選ぶ'),
         h('button', { class: 'btn', disabled: !childOf(selected), title: childOf(selected) ? simple(childOf(selected)) : '中に要素がありません',
           onclick: () => selectChild() }, '↓ 子要素を選ぶ')),
+      slideInfo(selected) ? h('div', { class: 'nav2', title: '自動で切り替わるスライダーの中を選んでいます。選んでいる間はこのスライドで止めています（選択を外すと動き出します）' },
+        h('button', { class: 'btn', onclick: () => stepSlide(-1) }, '◀ 前のスライド'),
+        h('button', { class: 'btn', onclick: () => stepSlide(1) }, `次のスライド ▶（${slideInfo(selected).index + 1}/${slideInfo(selected).sibs.length}）`)) : '',
       h('div', { class: 'ename', title: sel }, h('b', {}, kindOf(selected)), snippetOf(selected) ? `「${snippetOf(selected)}」` : ''),
       // 高さを2行に固定（押すたびに下のボタンの位置が変わらないように）。全文はマウスを当てると出る
       isMulti() ? h('div', { class: 'selcode place', title: multiSel.map(describe).join(' / ') }, `範囲で選んだ ${multiSel.length}個をまとめて調整中：${multiSel.slice(0, 4).map(e => kindOf(e)).join('・')}${multiSel.length > 4 ? '…' : ''}`)
@@ -3058,6 +3061,53 @@
     if (back && back.parentElement === el && document.contains(back)) return back;
     const kids = [...el.children].filter(c => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(c.tagName));
     return kids.find(visible) || kids[0] || null;
+  }
+  // ---------- 自動で切り替わるスライダー：選んでいる間は、そのスライドを表に出して止める ----------
+  // ページ側のタイマーは止めず、見た目だけを上書きする（保存する CSS やHTMLには何も入らない）。選択を外すと元に戻る
+  const SLIDE_ACTIVE = ['on', 'active', 'is-active', 'current', 'is-current', 'show', 'is-show', 'visible', 'swiper-slide-active', 'slick-active', 'is-selected'];
+  function slideInfo(el) {
+    if (!el || !el.parentElement) return null;
+    for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const p = a.parentElement; if (!p) break;
+      const sibs = [...p.children].filter(c => c.tagName === a.tagName);
+      if (sibs.length < 2) continue;
+      const act = sibs.filter(c => SLIDE_ACTIVE.some(k => c.classList.contains(k)));
+      if (!act.length || act.length === sibs.length) continue;
+      const stacked = sibs.every(c => /absolute|fixed/.test(gcs(c).position));
+      if (!stacked && !/slide|carousel|swiper|slick|slider/i.test(String(a.className) + ' ' + String(p.className))) continue;
+      return { slide: a, parent: p, sibs, index: sibs.indexOf(a) };
+    }
+    return null;
+  }
+  let pinDoc = null;
+  function unpinSlides() {
+    if (!pinDoc) return;
+    for (const e of pinDoc.querySelectorAll('[data-dt-pin],[data-dt-pinsib]')) { e.removeAttribute('data-dt-pin'); e.removeAttribute('data-dt-pinsib'); }
+    const st = pinDoc.getElementById('__dt-pinstyle'); if (st) st.remove();
+    pinDoc = null;
+  }
+  function syncSlidePin() {
+    const info = !isMulti() && tab === 'element' ? slideInfo(selected) : null;
+    if (!info) { unpinSlides(); return; }
+    if (pinDoc && pinDoc !== document) unpinSlides();
+    pinDoc = document;
+    if (!document.getElementById('__dt-pinstyle')) {
+      const st = document.createElement('style'); st.id = '__dt-pinstyle';
+      st.textContent = '[data-dt-pin]{opacity:1!important;visibility:visible!important;z-index:2147480000!important;transition:none!important;pointer-events:auto!important}[data-dt-pin] *{animation:none!important;transition:none!important}[data-dt-pinsib]{opacity:0!important;transition:none!important;pointer-events:none!important}';
+      document.head.append(st);
+    }
+    for (const c of info.sibs) { c.removeAttribute('data-dt-pin'); c.removeAttribute('data-dt-pinsib'); c.setAttribute(c === info.slide ? 'data-dt-pin' : 'data-dt-pinsib', ''); }
+  }
+  // 選んでいるものを、前／次のスライドの同じ場所の要素に切り替える（自動送りの途中の写真を、ここから選べる）
+  function stepSlide(d) {
+    const info = slideInfo(selected); if (!info) return;
+    const to = info.sibs[(info.index + d + info.sibs.length) % info.sibs.length];
+    const trail = []; for (let n = selected; n && n !== info.slide; n = n.parentElement) trail.unshift([...n.parentElement.children].indexOf(n));
+    let t = to; for (const i of trail) { if (!t || !t.children[i]) { t = null; break; } t = t.children[i]; }
+    if (!t) t = to;
+    pushSel(); selected = t; scope = defaultScope(t); childTrail = []; multiSel = [];
+    renderAll(); updateBoxes();
+    setStatus(`${info.sibs.indexOf(to) + 1}枚目のスライドに切り替えました（${info.sibs.length}枚中）`, 'ok');
   }
   function selectParent() {
     if (selected && selected.parentElement && selected.parentElement !== document.documentElement && selected.parentElement !== document.body) {
