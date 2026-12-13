@@ -5126,7 +5126,10 @@
   }, true);
   // pointer-events:none の画像（飾り）は、押しても e.target にならない。選んでいる要素の枠の中を押したときは、その要素を押したものとして扱う
   const inNoPointerBox = (el, e) => { if (!el || !e || e.clientX == null || el.nodeType !== 1 || gcs(el).pointerEvents !== 'none') return false; const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
-  const inSelection = (t, e) => isMulti() ? multiSel.some(el => el.contains(t) || inNoPointerBox(el, e)) : (selected && (selected.contains(t) || inNoPointerBox(selected, e)));
+  // 画面に固定された帯（追従する申し込みバーなど）が選んだ要素の上に重なっていても、その要素を選び直さずに動かせるようにする
+  const fixedCover = t => { for (let a = t; a && a.nodeType === 1 && a !== document.body && a !== document.documentElement; a = a.parentElement) { const p = getComputedStyle(a).position; if (p === 'fixed' || p === 'sticky') return a; } return null; };
+  const underCover = (t, e, el) => { if (!el || !e || e.clientX == null || el.nodeType !== 1 || !fixedCover(t)) return false; const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+  const inSelection = (t, e) => isMulti() ? multiSel.some(el => el.contains(t) || inNoPointerBox(el, e) || underCover(t, e, el)) : (selected && (selected.contains(t) || inNoPointerBox(selected, e) || underCover(t, e, selected)));
   // 動かす対象のセレクタ。「要素」タブ以外（AIへの依頼・全体）でも、選んでいる枠が出ているあいだは動かせる（ctlSel は「要素」タブを描いたときだけ更新されるため、他のタブでは現在の選択から作る）
   const dragSelector = () => tab === 'element' ? ctlSel : (tab !== 'group' && selected && document.contains(selected) ? (isMulti() ? multiSelector() : currentSelector()) : null);
   const canDrag = e => !psOk() && !editing && !cropping && !groupAdding && !rangeMode && tab !== 'group' && selected && dragSelector() && !collapsed && !inPanel(e) && inSelection(e.target, e);
@@ -5223,6 +5226,7 @@
     const el = item && item.el;
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
     if (isMulti() && !behind && !item.ps && pickAlignKey(e)) return;
+    if (!behind && !item.ps && fixedCover(el)) setStatus(`画面に固定された帯（${describe(el)}）が上に重なっています。その後ろの要素は ⌘＋クリック（Ctrl＋クリック）で選べます。`, 'ok');
     beforeClick = selected;
     beforeMulti = isMulti() ? multiSel.slice() : [];
     if (el !== selected || (item.ps || null) !== (psOk() ? selPs : null)) pushSel();
