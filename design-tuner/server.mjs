@@ -382,7 +382,10 @@ async function toolRepoState() {
   const up = await git(dir, ['remote', 'get-url', 'upstream']);
   const fork = up.code === 0 && !!up.out;
   const origin = await git(dir, ['remote', 'get-url', 'origin']);
-  return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0,
+  // 追跡先が origin 以外（例：本家 upstream/main から作ったブランチ）のときは「まだ送っていない」扱いにし、push -u origin で自分の GitHub に送る（本家に直接送らない）
+  const track = await git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  const tracksOrigin = track.code === 0 && track.out.startsWith('origin/');
+  return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0 && tracksOrigin,
     fork, upstreamRepo: fork ? repoFromUrl(up.out) : '', originRepo: origin.code === 0 ? repoFromUrl(origin.out) : '', isDefaultBranch: branch === 'main' || branch === 'master' };
 }
 // 他のサイトから勝手に押されないよう、push はこのパネル（localhost）からだけ受け付ける

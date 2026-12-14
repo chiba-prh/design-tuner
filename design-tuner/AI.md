@@ -318,5 +318,5 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 
 **人に「本家への依頼用のブランチを作って」と言われたら**
 1. 写しの clone で `git fetch upstream`。
-2. `git checkout -b <短い英小文字のブランチ名> upstream/main`。
+2. `git checkout --no-track -b <短い英小文字のブランチ名> upstream/main`（`--no-track` を付けて、送り先が本家にならないようにする）。
 3. 本家に入れたい直しだけを cherry-pick（または、そのブランチで直し直す）。そのサイトだけの設定は含めない。
