@@ -409,6 +409,10 @@
   }
   const liveUrls = css => css.replace(/(mask-image:\s*url\(")([^"]+)("\))/g, (m, a, u, c) => { try { return a + new URL(u, cssBaseUrl()).href + c; } catch { return m; } });
   // AI への依頼欄の下に、いま調整中（未保存）の値を出し続ける。動かす・大きさ・余白を変えるたびに更新（Enter で送ると一緒に渡る）
+  // Enter 2回（0.6秒以内・間に他のキーなし）で AI に送る。1回目はヒントを出すだけ
+  let enterAt = 0;
+  const enterTwice = () => { const now = Date.now(), twice = now - enterAt < 600; enterAt = twice ? 0 : now; if (!twice) setStatus('もう一度 Enter で AI に送信', 'ok'); return twice; };
+  const enterReset = e => { if (e.key !== 'Enter' && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) enterAt = 0; };
   let askNoteRaf = 0;
   function updateAskNote() {
     if (askNoteRaf) return;
@@ -513,7 +517,7 @@
         <div class="ask">
           <div class="askhead"><div class="askto"></div><button class="askpin" title="ページ上の要素をクリックすると、① ② と番号を付けて文章に入れます（何個でも）">＋ 要素を指す</button></div>
           <div class="askrefs"></div>
-          <textarea class="asktext" rows="7" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
+          <textarea class="asktext" rows="7" placeholder="AI に指示（Enterを2回で送る／Shift+Enterで改行）"></textarea>
           <div class="asknote" style="display:none"></div>
           <div class="askrow"><span class="aistate"></span><button class="asksend" title="AI に送る">AI に送る</button></div>
         </div>
@@ -1192,9 +1196,13 @@
     text.addEventListener('input', e => { if (e.isComposing) return; const v = text.value.trim(); if (parseNum(v)) { onChange(v); syncRange(); } });
     // Enter：確定して、未保存の調整があれば AI に送る（変換中・Shift+Enter は除く）
     text.addEventListener('keydown', e => {
+      enterReset(e);
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
       onChange(text.value.trim()); syncRange();
-      if (askSendFn) { e.preventDefault(); e.stopPropagation(); setTimeout(() => { const tg = askTarget(); if (tg && !tg.kind && unsavedNote(tg.selector)) askSendFn(); }, 0); }
+      if (askSendFn) setTimeout(() => {
+        const tg = askTarget(); if (!tg || tg.kind || !unsavedNote(tg.selector)) { enterAt = 0; return; }
+        if (enterTwice()) askSendFn();
+      }, 0);
     });
     text.addEventListener('keydown', e => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -3703,7 +3711,13 @@
       if (tab === 'requests') renderAll();
     };
     ta.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
+      enterReset(e);
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        const tg = askTarget();
+        if (!ta.value.trim() && !(tg && !tg.kind && unsavedNote(tg.selector))) { enterAt = 0; return; }
+        if (enterTwice()) send();
+      }
     });
     $('.asksend').onclick = send;
     askSendFn = send;
