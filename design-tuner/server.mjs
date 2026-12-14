@@ -388,6 +388,7 @@ async function toolRepoState() {
   return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0 && tracksOrigin,
     fork, upstreamRepo: fork ? repoFromUrl(up.out) : '', originRepo: origin.code === 0 ? repoFromUrl(origin.out) : '', isDefaultBranch: branch === 'main' || branch === 'master' };
 }
+let incomingCache = { repo: '', at: 0, data: null };
 // 他のサイトから勝手に押されないよう、push はこのパネル（localhost）からだけ受け付ける
 const fromLocal = req => { const o = req.headers.origin; return !o || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o); };
 
@@ -789,6 +790,24 @@ async function handleApi(req, res, pathname) {
     if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
     console.log(`[ツール改善] GitHub に送りました（${st.ahead || '?'}件）`);
     return send(res, 200, { ok: true, pushed: st.ahead, commits: st.commits });
+  }
+  // 本家を直接使っているとき：本家に届いている取り込み依頼の一覧（読むだけ。gh は遅いので 60 秒キャッシュ）
+  if (pathname === '/__tuner/tool-prs-incoming' && req.method === 'GET') {
+    const st = await toolRepoState();
+    if (!st.exists || st.fork) return send(res, 200, { incoming: false });
+    const repo = st.originRepo;
+    if (!repo) return send(res, 200, { incoming: false });
+    const refresh = new URL(req.url, 'http://x').searchParams.get('refresh') === '1';
+    const c = incomingCache;
+    if (!refresh && c.repo === repo && Date.now() - c.at < 60000) return send(res, 200, c.data);
+    const r = await gh(st.dir, ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '20', '--json', 'number,title,url,createdAt,author,headRepositoryOwner,headRefName,isDraft'], 30000);
+    let data;
+    let list = null;
+    if (r.code === 0) { try { list = JSON.parse(r.out); } catch {} }
+    if (!list) data = { incoming: true, repo, prs: [], ghError: r.out.slice(-200) || '一覧を読み取れませんでした' };
+    else data = { incoming: true, repo, prs: list.map(p => ({ number: p.number, title: p.title, url: p.url, createdAt: p.createdAt, author: (p.author && p.author.login) || '', from: (p.headRepositoryOwner && p.headRepositoryOwner.login) || '', branch: p.headRefName, draft: !!p.isDraft })) };
+    incomingCache = { repo, at: Date.now(), data };
+    return send(res, 200, data);
   }
   if (pathname === '/__tuner/tool-pr' && req.method === 'GET') {
     const st = await toolRepoState();

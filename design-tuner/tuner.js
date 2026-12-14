@@ -474,6 +474,7 @@
     ['AIに頼む', '依頼の状況を見る・続きを書く', ['「AIへの依頼」タブを開く', '状態（受付済み／修正中／順番待ち／確認待ち／完了）が見える', '依頼を開くと続きを書ける', '完了分をまとめて既読にするボタンで、新着の印を消せる'], '', '履歴 状況 ステータス 返信 完了 既読 進み具合 スレッド 新着 返事'],
     ['AIに頼む', 'ツールそのものへの要望・不具合を送る', ['「ツール改善」タブを開く', '「こうしてほしい」「ここが動かない」を書いて送る', 'サイトの依頼とは別に、パネル自体を直す依頼になる', '直ったあと「GitHub に送る」ボタンで公開できる'], '', '要望 不具合 バグ 改善 使いにくい 動かない おかしい GitHub push'],
     ['AIに頼む', '写しの直しを本家に取り込んでもらう', ['ツール改善タブの『本家に取り込み依頼を出す』を押す', '作業用のブランチで直したものだけ出せる（AI に『本家への依頼用のブランチを作って』と頼む）', '取り込むかどうかは本家の持ち主が決める'], '', 'プルリクエスト PR 本家 取り込み 依頼 フォーク 写し'],
+    ['AIに頼む', '本家に届いた取り込み依頼を見る', ['本家を直接使っているパネルの『ツール改善』タブのいちばん下に一覧が出る', '押すと GitHub で中身を見て、取り込むかどうか決められる'], '', 'プルリクエスト PR 取り込み 一覧 届いた 本家 マージ'],
     ['保存・戻す', '保存する', ['調整したあと、パネル下の保存ボタンを押す', '入力欄を触っていなければ Enter でも保存できる', '誰がいつ何を変えたかも記録される'], 'Enter／⌘S', '保存 セーブ 確定 書き込み 反映 しまう'],
     ['保存・戻す', '元に戻す・やり直す', ['⌘Z（Windows は Ctrl+Z）で、調整・選択・画像の差し替えを戻す', 'Shift+⌘Z（Ctrl+Shift+Z／Ctrl+Y）でやり直し', 'パネルの「元に戻す」ボタンでも戻せる'], '⌘Z／Shift+⌘Z', '戻す 元に戻す 取り消し アンドゥ undo やり直し リドゥ redo 失敗 間違えた'],
     ['保存・戻す', '保存しないで未保存の調整を AI に送る', ['調整したあと、依頼の欄に何か書く（空でもよい）', 'Enter を2回続けて押す', '保存しなくても、調整した値が依頼に付いて届く'], 'Enter 2回', '未保存 一緒に 値 位置を伝える 反映してほしい'],
@@ -923,6 +924,7 @@
     .badge{display:inline-block;font-size:10px;border-radius:999px;padding:0 6px;background:#ddf4ff;color:#0969da;margin-right:4px}
     .req.done .badge{background:#dafbe1;color:#1a7f37}
     .req.clickable{cursor:pointer}.req.clickable:hover{border-color:#8250df;background:#fbf8ff}
+    .tabcount{display:inline-block;margin-left:3px;min-width:14px;padding:0 4px;border-radius:999px;background:#cf222e;color:#fff;font-size:10px;line-height:14px;text-align:center}
     .badge.st-open{background:#eaeef2;color:#57606a}
     .badge.st-doing{background:#ddf4ff;color:#0969da}
     .badge.st-question{background:#fff8c5;color:#9a6700}
@@ -3593,6 +3595,7 @@
     const nt = requests.filter(r => r.kind === 'tool' && isUnread(r)).length;
     shadow.querySelector('nav button[data-tab="requests"]').innerHTML = 'AIへの依頼' + (n ? dot : '');
     shadow.querySelector('nav button[data-tab="tool"]').innerHTML = 'ツール改善' + (nt ? dot : '');
+    updateIncomingBadge();
   }
   const fmt = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -3997,6 +4000,47 @@
     };
     box.append(h('div', { style: 'margin-top:6px;display:flex' }, btn));
     if (st.fork) fillPrSection(box, st);
+    else if (st.exists) fillIncomingBox(box);
+  }
+  // 本家を直接使っているとき：本家に届いている取り込み依頼の一覧（見るだけ。取り込みは GitHub 側で決める）
+  var incoming = null, incomingAt = 0;
+  async function loadIncoming(refresh) {
+    try { incoming = await (await fetch(API + '/__tuner/tool-prs-incoming' + (refresh ? '?refresh=1' : ''))).json(); } catch { incoming = null; }
+    incomingAt = Date.now();
+    updateIncomingBadge();
+    return incoming;
+  }
+  function updateIncomingBadge() {
+    const b = shadow.querySelector('nav button[data-tab="tool"]'); if (!b) return;
+    const n = incoming && incoming.incoming && incoming.prs ? incoming.prs.length : 0;
+    let s = b.querySelector('.tabcount');
+    if (!n) { if (s) s.remove(); return; }
+    if (!s) { s = document.createElement('span'); s.className = 'tabcount'; b.append(s); }
+    s.textContent = n; s.title = `本家に届いている取り込み依頼が ${n}件あります`;
+  }
+  async function fillIncomingBox(box) {
+    const sec = h('div', { style: 'margin-top:8px;padding-top:8px;border-top:1px dotted #d0d7de' });
+    box.append(sec);
+    sec.append(h('div', { class: 'meta' }, '確認しています…'));
+    const draw = d => {
+      if (!box.isConnected || !sec.isConnected) return;
+      sec.innerHTML = '';
+      if (!d || !d.incoming) return;
+      const prs = d.prs || [];
+      const rl = h('button', { class: 'btn', style: 'margin-left:auto;padding:1px 8px;font-size:10px' }, '再読み込み');
+      rl.onclick = async () => { sec.innerHTML = ''; sec.append(h('div', { class: 'meta' }, '確認しています…')); draw(await loadIncoming(true)); };
+      sec.append(h('div', { style: 'display:flex;align-items:center;gap:6px' }, h('b', { style: 'font-size:12px' }, '本家に届いている取り込み依頼'), h('span', { class: 'meta' }, d.ghError ? '' : `（${prs.length}件）`), rl));
+      if (d.ghError) { sec.append(h('div', { class: 'meta', style: 'margin-top:4px' }, 'GitHub から一覧を取れませんでした（gh にログインしているか確認してください）')); return; }
+      if (!prs.length) { sec.append(h('div', { class: 'meta', style: 'margin-top:4px' }, '届いている取り込み依頼はありません。')); return; }
+      for (const p of prs) {
+        const a = h('a', { href: p.url, target: '_blank', rel: 'noopener', style: 'color:#0969da;word-break:break-all' }, `#${p.number} ${p.title}`);
+        const meta = h('div', { class: 'meta' }, `${p.from || p.author}さんの写しから ・ ${fmt(p.createdAt)}`);
+        if (p.draft) meta.append(' ', h('span', { class: 'badge' }, '下書き'));
+        sec.append(h('div', { class: 'req', style: 'margin:6px 0 0;word-break:break-all' }, a, meta));
+      }
+      sec.append(h('div', { class: 'meta', style: 'margin-top:6px' }, '取り込むかどうかは、リンク先の GitHub で決めます（Merge pull request）。'));
+    };
+    draw(await loadIncoming(false));
   }
   // 写し（フォーク）の直しを、本家に取り込んでもらう依頼（プルリクエスト）
   async function fillPrSection(box, st) {
@@ -4179,6 +4223,8 @@
     } catch {}
   }
   setInterval(pollRequests, 5000);
+  // 本家に届いた取り込み依頼の件数：パネルを開いたとき1回、以後5分おき
+  loadIncoming(false); setInterval(() => loadIncoming(true), 300000);
 
   // ---------- 選択モード ----------
   const hoverBox = $('.hover'), selBox = $('.sel'), mBox = $('.sel-margin'), pBox = $('.sel-padding');
