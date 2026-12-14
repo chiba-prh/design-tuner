@@ -787,7 +787,7 @@
     .att button{position:absolute;top:-6px;right:-6px;width:16px;height:16px;padding:0;border-radius:50%;border:1px solid #57606a;background:#fff;color:#24292f;font-size:11px;line-height:1;cursor:pointer}
     .bimgs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.bimgs img{width:56px;height:56px;object-fit:cover;border-radius:5px;border:1px solid #d0d7de;cursor:zoom-in;display:block}
     textarea.attover{outline:2px dashed #8250df}
-    header .icon.helpbtn{font-weight:700;border:1px solid #d0d7de;border-radius:50%;width:20px;height:20px;padding:0;line-height:18px;font-size:12px}header .icon.helpbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    header .icon.helpbtn{font-weight:700;border:1px solid #1f6feb;border-radius:50%;width:20px;height:20px;padding:0;line-height:18px;font-size:12px;background:#1f6feb;color:#fff}header .icon.helpbtn:hover{background:#1a5fd0;border-color:#1a5fd0;color:#fff}header .icon.helpbtn.on{background:#0b3d91;color:#fff;border-color:#0b3d91}
     .help{position:absolute;left:0;right:0;top:34px;bottom:0;background:#fff;z-index:60;display:flex;flex-direction:column}.help[hidden]{display:none}
     .helphead{display:flex;align-items:center;gap:6px;padding:8px;border-bottom:1px solid #d0d7de}.helpq{flex:1;min-width:0;font-size:13px;padding:6px 8px;border:1px solid #1f6feb;border-radius:6px}.helpcount{font-size:11px;color:#57606a;white-space:nowrap}
     .helpbody{flex:1;overflow:auto;padding:6px 10px 14px}.helpcat{font-size:11px;font-weight:700;color:#57606a;margin:12px 0 4px;border-bottom:1px solid #eaeef2}
