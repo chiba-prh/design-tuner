@@ -431,6 +431,8 @@
   }
   const liveUrls = css => css.replace(/(mask-image:\s*url\(")([^"]+)("\))/g, (m, a, u, c) => { try { return a + new URL(u, cssBaseUrl()).href + c; } catch { return m; } });
   // AI への依頼欄の下に、いま調整中（未保存）の値を出し続ける。動かす・大きさ・余白を変えるたびに更新（Enter で送ると一緒に渡る）
+  // 依頼の文章に入っている %E5%AE%B6… のような URL の記号を、人が読める文字に直して見せる（保存されている文章はそのまま）
+  const dispText = t => String(t == null ? '' : t).replace(/(?:%[0-9A-Fa-f]{2})+/g, m => { try { return decodeURIComponent(m); } catch { return m; } });
   // ---------- ヘルプ（？ボタン／? キー／F1）：操作の一覧を、言葉で検索して調べる ----------
   // [分類, 見出し, [手順…], ショートカット, 検索用の言い換え]。docs/features.md と実際の操作から書いている（機能を足したらここにも足す）
   const HELP = [
@@ -751,10 +753,11 @@
     header b{font-size:13px}.width{margin-left:auto;color:#57606a;font-size:11px}
     .icon{border:0;background:transparent;cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px;color:#57606a}
     .icon:hover{background:#eaeef2}
-    nav{display:flex;border-bottom:1px solid #eaeef2}
-    nav button{flex:1;border:0;background:#fff;padding:9px 0;cursor:pointer;font-size:12px;color:#57606a;border-bottom:2px solid transparent}
+    .panel{min-width:0;overflow-wrap:anywhere}
+    nav{display:flex;border-bottom:1px solid #eaeef2;overflow:hidden}
+    nav button{flex:1 1 auto;min-width:0;white-space:nowrap;border:0;background:#fff;padding:9px 4px;cursor:pointer;font-size:12px;color:#57606a;border-bottom:2px solid transparent}
     nav button.on{color:#1f6feb;border-bottom-color:#1f6feb;font-weight:700}
-    main{flex:1;overflow:auto;padding:10px 12px}
+    main{flex:1;overflow-y:auto;overflow-x:hidden;min-width:0;padding:10px 12px}
     footer{border-top:1px solid #eaeef2;padding:10px 12px;background:#f6f8fa;display:flex;flex-direction:column;gap:6px}
     footer .row{display:flex;gap:6px}
     .ask{display:flex;flex-direction:column;gap:3px;padding-bottom:6px;border-bottom:1px dashed #d0d7de}
@@ -881,7 +884,7 @@
     .gprev.sw{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
     .gprev.sw i{display:block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.15)}
     details.grp[open] .gprev.sw{display:none}
-    .tool{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
+    .tool{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:2px 0 10px}
     .movebtn{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #d0d7de;background:#fff;border-radius:8px;padding:9px 10px;margin:0 0 10px;cursor:pointer;font-size:13px;font-weight:700;color:#1f2328}
     .movebtn:hover{background:#f3f4f6}
     .movebtn .mvico{font-size:16px;line-height:1;color:#57606a}
@@ -3852,7 +3855,7 @@
   function bubble(m) {
     return h('div', { class: 'bub ' + (m.from === 'ai' ? 'ai' : 'me') },
       h('div', { class: 'who' }, m.from === 'ai' ? 'AI' : `${m.name || ''}さん`, '　', fmt(m.at)),
-      h('div', {}, m.text),
+      h('div', {}, dispText(m.text)),
       attImgs(m.images),
       (m.refs || []).length ? h('div', { class: 'meta' }, '指した要素：' + m.refs.map(r => `${r.mark}${r.element}`).join('　')) : null);
   }
@@ -3876,7 +3879,7 @@
       h('span', { class: 'meta' }, r.group ? `グループ「${r.group}」` : (r.element || '')),
       r.selector ? h('button', { class: 'btn small', onclick: () => showTarget(r) }, 'この要素を見る') : null));
     const box = h('div', { class: 'thread' });
-    box.append(bubble({ from: 'designer', name: r.author, text: r.text, at: r.at, refs: r.refs, images: r.images }));
+    box.append(bubble({ from: 'designer', name: r.author, text: dispText(r.text), at: r.at, refs: r.refs, images: r.images }));
     for (const m of r.messages || []) box.append(bubble(m));
     const wl = workingLine(viewStatus(r));
     if (wl) box.append(wl);
@@ -3993,9 +3996,9 @@
       const last = (q.messages || []).slice(-1)[0];
       const vs = viewStatus(q);
       main.append(h('div', { class: 'req clickable' + (q.status === 'done' ? ' done' : '') + (vs === 'doing' || vs === 'ack' ? ' busy' : ''), onclick: () => { openReq = q.id; renderAll(); } },
-        h('div', {}, h('span', { class: 'badge st-' + vs }, STATUS[vs] || '未対応'), isUnread(q) ? h('span', { class: 'newdot' }, '新着') : null, q.text),
+        h('div', {}, h('span', { class: 'badge st-' + vs }, STATUS[vs] || '未対応'), isUnread(q) ? h('span', { class: 'newdot' }, '新着') : null, dispText(q.text)),
         workingLine(vs),
-        last ? h('div', { class: 'meta' }, `${last.from === 'ai' ? 'AI' : (last.name || '') + 'さん'}：${last.text.length > 50 ? last.text.slice(0, 50) + '…' : last.text}`) : null,
+        last ? h('div', { class: 'meta' }, `${last.from === 'ai' ? 'AI' : (last.name || '') + 'さん'}：${dispText(last.text).length > 50 ? dispText(last.text).slice(0, 50) + '…' : dispText(last.text)}`) : null,
         h('div', { class: 'meta' }, `${q.author || ''}さん ・ ${fmt(q.at)} ・ ${q.group ? 'グループ「' + q.group + '」' : (q.element || '')}`)));
     }
   }
