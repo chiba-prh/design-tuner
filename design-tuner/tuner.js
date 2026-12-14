@@ -904,6 +904,10 @@
     .asistrack i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
     .asisbtn.on .asistrack{background:#1f6feb}.asisbtn.on .asistrack i{left:14px}
     .asisbtn.on{font-weight:700;color:#1f6feb}
+    .asishelp{flex:none;width:16px;height:16px;padding:0;border:1px solid #8c959f;border-radius:50%;background:#fff;color:#57606a;font-size:11px;font-weight:700;line-height:1;font-family:inherit;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+    .asishelp:hover,.asishelp.on{border-color:#1f6feb;color:#1f6feb}
+    .asistip{display:none;flex:0 0 100%;box-sizing:border-box;width:100%;max-width:100%;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.12);font-size:12px;color:#1f2328;line-height:1.6;padding:8px 10px;white-space:normal;overflow-wrap:anywhere}
+    .asistip.show{display:block}
     .toolhint{color:#8c959f;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
     .nav2{display:flex;gap:6px;margin-bottom:6px}.nav2 .btn{flex:1;white-space:nowrap}
     .ename{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:18px}
@@ -1232,6 +1236,13 @@
   pageWinOn('mousedown', e => { editPress = !e.composedPath().includes(panel); if (editPress && cleanOn) cleanCancel(); }, true);
   pageWinOn('keydown', e => { if (e.key === 'Escape' && cleanOn) cleanCancel(); }, true);
   pageWinOn('mouseup', () => { if (editPress && cleanOn) setTimeout(() => cleanPulse(3000), 0); editPress = false; }, true);
+  // 見たままの「？」の説明吹き出し：カーソルを合わせる／フォーカスで出て、外れたら閉じる。クリックで固定（もう一度？・Esc・外クリックで閉じる）。状態は変数で持ち、renderAll で消えない
+  let asisTipHover = false, asisTipPinned = false;
+  function syncAsisTip() { const on = asisTipHover || asisTipPinned; const t = $('.asistip'), b = $('.asishelp'); if (t) t.classList.toggle('show', on); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-expanded', on ? 'true' : 'false'); } }
+  function closeAsisTip() { asisTipHover = false; asisTipPinned = false; syncAsisTip(); }
+  const asisTipOutside = e => { if (!asisTipPinned) return; const p = e.composedPath ? e.composedPath() : []; if (p.some(n => n && n.classList && (n.classList.contains('asishelp') || n.classList.contains('asistip')))) return; closeAsisTip(); };
+  pageWinOn('mousedown', asisTipOutside, true);
+  shadow.addEventListener('mousedown', asisTipOutside, true);
   function setAsIs(on) { asIs = !!on; localStorage.setItem(LS + 'asis', asIs ? '1' : '0'); applyClean(); setStatus(asIs ? '見たまま表示：オン（選択は四隅の印だけ）' : '見たまま表示：オフ', 'ok'); renderAll(); }
   applyClean();
   const authorInput = $('.author');
@@ -1470,7 +1481,15 @@
      h('div', { class: 'asisrow' },
       h('span', { class: 'asislbl' }, '表示'),
       h('button', { class: 'asisbtn' + (asIs ? ' on' : ''), role: 'switch', 'aria-checked': asIs ? 'true' : 'false', title: '選択の枠・色づけ・つまみを消して、見たままの見た目で調整する（四隅の印だけ残ります）。Shift+W で切り替え。動かす・色を変えているあいだは、オフでも自動でこの表示になります', onclick: () => setAsIs(!asIs) },
-        h('span', { class: 'asistrack' }, h('i', {})), asIs ? '見たまま ON' : '見たまま', h('kbd', {}, '⇧W'))),
+        h('span', { class: 'asistrack' }, h('i', {})), asIs ? '見たまま ON' : '見たまま', h('kbd', {}, '⇧W')),
+      h('button', { class: 'asishelp' + (asisTipHover || asisTipPinned ? ' on' : ''), type: 'button', 'aria-label': '見たまま表示の説明', 'aria-expanded': asisTipHover || asisTipPinned ? 'true' : 'false',
+        onmouseenter: () => { asisTipHover = true; syncAsisTip(); }, onmouseleave: () => { asisTipHover = false; syncAsisTip(); },
+        onfocus: () => { asisTipHover = true; syncAsisTip(); }, onblur: () => { asisTipHover = false; syncAsisTip(); },
+        onclick: () => { asisTipPinned = !asisTipPinned; syncAsisTip(); } }, '？'),
+      h('div', { class: 'asistip' + (asisTipHover || asisTipPinned ? ' show' : ''), role: 'note' },
+        h('div', {}, '見たまま表示：選んだ要素の青い枠・色づけ・つまみを消して、仕上がりに近い見た目で調整できます（四隅の小さな印だけ残ります）。'),
+        h('div', {}, '・オン／オフ：このスイッチか Shift+W'),
+        h('div', {}, '・動かす・色を変えているあいだは、オフでも自動でこの表示になり、終わって3秒で戻ります'))),
       h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む（Optionで文字・画像だけ）／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
@@ -5530,6 +5549,7 @@
         return;
       }
     }
+    if (e.key === 'Escape' && asisTipPinned) { e.preventDefault(); e.stopPropagation(); closeAsisTip(); return; }
     if (e.key === 'Escape' && helpOpen) { setHelp(false); return; }
     if (e.key === 'Escape' && textMode) { setTextMode(false); return; }
     if (e.key === 'Escape' && pickingForChat) { setPickingForChat(false); return; }
