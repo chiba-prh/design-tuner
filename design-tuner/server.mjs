@@ -752,8 +752,11 @@ async function handleApi(req, res, pathname) {
     if (!st.exists) return send(res, 400, { error: 'ツール本体のリポジトリがまだありません（AI が最初のツール改善のときに用意します）' });
     if (st.dirty) return send(res, 409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' });
     if (st.upstream && !st.ahead) return send(res, 200, { ok: true, pushed: 0, message: '送るものはありません' });
-    const pull = await git(st.dir, ['pull', '--rebase']);
-    if (pull.code !== 0) return send(res, 500, { error: '最新を取り込めませんでした: ' + pull.out.slice(-300) });
+    // 追跡先の無い新しいブランチでは pull できないので飛ばす
+    if (st.upstream) {
+      const pull = await git(st.dir, ['pull', '--rebase']);
+      if (pull.code !== 0) return send(res, 500, { error: '最新を取り込めませんでした: ' + pull.out.slice(-300) });
+    }
     const push = await git(st.dir, st.upstream ? ['push'] : ['push', '-u', 'origin', st.branch]);
     if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
     console.log(`[ツール改善] GitHub に送りました（${st.ahead || '?'}件）`);
