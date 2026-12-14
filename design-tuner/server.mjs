@@ -357,6 +357,21 @@ function git(cwd, gitArgs, timeout = 60000) {
     child.on('close', finish);
   });
 }
+function gh(cwd, args, timeout = 60000) {
+  return new Promise(resolve => {
+    let out = '', done = false;
+    const finish = code => { if (!done) { done = true; clearTimeout(t); resolve({ code, out: out.trim() }); } };
+    let child;
+    try { child = spawn('gh', args, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' } }); }
+    catch (e) { return resolve({ code: -1, out: e.code === 'ENOENT' ? 'gh（GitHub CLI）が見つかりません' : e.message }); }
+    const t = setTimeout(() => { child.kill(); out += '\n（時間切れ）'; finish(-1); }, timeout);
+    child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+    child.on('error', e => { out = e.code === 'ENOENT' ? 'gh（GitHub CLI）が見つかりません' : e.message; finish(-1); });
+    child.on('close', finish);
+  });
+}
+// "https://github.com/o/n(.git)" / "git@github.com:o/n(.git)" から "o/n"
+const repoFromUrl = u => { const m = String(u || '').trim().match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/); return m ? m[1] : ''; };
 async function toolRepoState() {
   const dir = await toolRepoDir();
   if (!fs.existsSync(path.join(dir, '.git'))) return { exists: false, dir };
@@ -364,7 +379,11 @@ async function toolRepoState() {
   const dirty = (await git(dir, ['status', '--porcelain'])).out.split('\n').filter(Boolean).length;
   const log = await git(dir, ['log', '@{u}..HEAD', '--format=%s']);
   const commits = log.code === 0 ? log.out.split('\n').filter(Boolean) : [];
-  return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0 };
+  const up = await git(dir, ['remote', 'get-url', 'upstream']);
+  const fork = up.code === 0 && !!up.out;
+  const origin = await git(dir, ['remote', 'get-url', 'origin']);
+  return { exists: true, dir, branch, dirty, ahead: commits.length, commits: commits.slice(0, 10), upstream: log.code === 0,
+    fork, upstreamRepo: fork ? repoFromUrl(up.out) : '', originRepo: origin.code === 0 ? repoFromUrl(origin.out) : '', isDefaultBranch: branch === 'main' || branch === 'master' };
 }
 // 他のサイトから勝手に押されないよう、push はこのパネル（localhost）からだけ受け付ける
 const fromLocal = req => { const o = req.headers.origin; return !o || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o); };
@@ -761,6 +780,43 @@ async function handleApi(req, res, pathname) {
     if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
     console.log(`[ツール改善] GitHub に送りました（${st.ahead || '?'}件）`);
     return send(res, 200, { ok: true, pushed: st.ahead, commits: st.commits });
+  }
+  if (pathname === '/__tuner/tool-pr' && req.method === 'GET') {
+    const st = await toolRepoState();
+    if (!st.exists || !st.fork) return send(res, 200, { fork: false });
+    const r = await gh(st.dir, ['pr', 'list', '--repo', st.upstreamRepo, '--head', st.branch, '--state', 'all', '--json', 'number,url,state,title', '--limit', '1'], 30000);
+    if (r.code !== 0) return send(res, 200, { fork: true, pr: null, ghError: r.out.slice(-300) });
+    let list = [];
+    try { list = JSON.parse(r.out); } catch { return send(res, 200, { fork: true, pr: null, ghError: r.out.slice(-300) }); }
+    const p = list[0];
+    return send(res, 200, { fork: true, pr: p ? { number: p.number, url: p.url, state: p.state, title: p.title } : null });
+  }
+  if (pathname === '/__tuner/tool-pr' && req.method === 'POST') {
+    if (!fromLocal(req)) return send(res, 403, { error: 'forbidden' });
+    const st = await toolRepoState();
+    if (!st.exists || !st.fork) return send(res, 400, { error: '写し（フォーク）ではないので、取り込み依頼は出せません。本家を直接直している場合は『GitHub に送る』だけで全員に届きます' });
+    if (st.dirty) return send(res, 409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' });
+    if (st.isDefaultBranch) return send(res, 400, { error: '本家への依頼は作業用のブランチから出します。AI に『本家への依頼用のブランチを作って』と頼んでください' });
+    const fetched = await git(st.dir, ['fetch', 'upstream']);
+    if (fetched.code !== 0) return send(res, 500, { error: '本家の最新を取得できませんでした: ' + fetched.out.slice(-300) });
+    const same = await git(st.dir, ['diff', '--quiet', 'upstream/main...HEAD']);
+    if (same.code === 0) return send(res, 400, { error: '本家と違う直しがありません' });
+    const push = await git(st.dir, st.upstream ? ['push'] : ['push', '-u', 'origin', st.branch]);
+    if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
+    const ex = await gh(st.dir, ['pr', 'list', '--repo', st.upstreamRepo, '--head', st.branch, '--state', 'open', '--json', 'number,url', '--limit', '1'], 30000);
+    if (ex.code === 0) {
+      try { const p = JSON.parse(ex.out)[0]; if (p) return send(res, 200, { ok: true, url: p.url, number: p.number, updated: true }); } catch {}
+    }
+    const subj = (await git(st.dir, ['log', 'upstream/main..HEAD', '--format=%s', '--reverse'])).out.split('\n').filter(Boolean);
+    const title = subj[0] || st.branch;
+    const body = `写し ${st.originRepo} の ${st.branch} からの取り込み依頼です。\n\n直したこと：\n${subj.map(x => '- ' + x).join('\n')}\n\n（design-tuner のパネルの『本家に取り込み依頼を出す』ボタンから作成）`;
+    const owner = (st.originRepo.split('/')[0]) || '';
+    const r = await gh(st.dir, ['pr', 'create', '--repo', st.upstreamRepo, '--base', 'main', '--head', `${owner}:${st.branch}`, '--title', title, '--body', body], 60000);
+    if (r.code !== 0) return send(res, 500, { error: '取り込み依頼を出せませんでした: ' + r.out.slice(-300) });
+    const url = (r.out.split('\n').filter(Boolean).pop() || '').trim();
+    const num = (url.match(/\/pull\/(\d+)/) || [])[1];
+    console.log(`[ツール改善] 本家に取り込み依頼を出しました ${url}`);
+    return send(res, 200, { ok: true, url, number: num ? Number(num) : null });
   }
   if (pathname === '/__tuner/attach' && req.method === 'POST') {
     const q = new URL(req.url, 'http://x').searchParams;

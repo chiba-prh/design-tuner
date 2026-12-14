@@ -473,6 +473,7 @@
     ['AIに頼む', '参考画像を付けて依頼する', ['依頼の欄に ⌘V で貼り付ける、またはドラッグ＆ドロップ', '「画像を添付」ボタンでも選べる', '6枚まで・1枚10MBまで（png・jpg・gif・webp）'], '⌘V', '画像 添付 スクリーンショット 参考 イメージ ペースト 貼る'],
     ['AIに頼む', '依頼の状況を見る・続きを書く', ['「AIへの依頼」タブを開く', '状態（受付済み／修正中／順番待ち／確認待ち／完了）が見える', '依頼を開くと続きを書ける', '完了分をまとめて既読にするボタンで、新着の印を消せる'], '', '履歴 状況 ステータス 返信 完了 既読 進み具合 スレッド 新着 返事'],
     ['AIに頼む', 'ツールそのものへの要望・不具合を送る', ['「ツール改善」タブを開く', '「こうしてほしい」「ここが動かない」を書いて送る', 'サイトの依頼とは別に、パネル自体を直す依頼になる', '直ったあと「GitHub に送る」ボタンで公開できる'], '', '要望 不具合 バグ 改善 使いにくい 動かない おかしい GitHub push'],
+    ['AIに頼む', '写しの直しを本家に取り込んでもらう', ['ツール改善タブの『本家に取り込み依頼を出す』を押す', '作業用のブランチで直したものだけ出せる（AI に『本家への依頼用のブランチを作って』と頼む）', '取り込むかどうかは本家の持ち主が決める'], '', 'プルリクエスト PR 本家 取り込み 依頼 フォーク 写し'],
     ['保存・戻す', '保存する', ['調整したあと、パネル下の保存ボタンを押す', '入力欄を触っていなければ Enter でも保存できる', '誰がいつ何を変えたかも記録される'], 'Enter／⌘S', '保存 セーブ 確定 書き込み 反映 しまう'],
     ['保存・戻す', '元に戻す・やり直す', ['⌘Z（Windows は Ctrl+Z）で、調整・選択・画像の差し替えを戻す', 'Shift+⌘Z（Ctrl+Shift+Z／Ctrl+Y）でやり直し', 'パネルの「元に戻す」ボタンでも戻せる'], '⌘Z／Shift+⌘Z', '戻す 元に戻す 取り消し アンドゥ undo やり直し リドゥ redo 失敗 間違えた'],
     ['保存・戻す', '保存しないで未保存の調整を AI に送る', ['調整したあと、依頼の欄に何か書く（空でもよい）', 'Enter を2回続けて押す', '保存しなくても、調整した値が依頼に付いて届く'], 'Enter 2回', '未保存 一緒に 値 位置を伝える 反映してほしい'],
@@ -3940,7 +3941,7 @@
     reqList(requests.filter(q => q.kind === 'tool'));
   }
   // AI が本体のリポジトリで直してコミットしたものを、ボタンで GitHub に送る
-  let pushing = false;
+  let pushing = false, prSending = false;
   async function fillRepoBox(box) {
     let st;
     try { st = await (await fetch(API + '/__tuner/tool-repo')).json(); } catch { box.innerHTML = ''; return; }
@@ -3964,6 +3965,39 @@
       pushing = false; if (box.isConnected) fillRepoBox(box);
     };
     box.append(h('div', { style: 'margin-top:6px;display:flex' }, btn));
+    if (st.fork) fillPrSection(box, st);
+  }
+  // 写し（フォーク）の直しを、本家に取り込んでもらう依頼（プルリクエスト）
+  async function fillPrSection(box, st) {
+    const sec = h('div', { style: 'margin-top:8px;padding-top:8px;border-top:1px dotted #d0d7de' });
+    box.append(sec);
+    sec.append(h('div', { class: 'meta' }, `本家（${st.upstreamRepo}）への取り込み依頼`));
+    let pr = null;
+    try { pr = (await (await fetch(API + '/__tuner/tool-pr')).json()).pr; } catch {}
+    if (!box.isConnected) return;
+    const open = !!pr && pr.state === 'OPEN';
+    if (pr) {
+      const label = { OPEN: '受付中', MERGED: '取り込み済み', CLOSED: '閉じられた' }[pr.state] || pr.state;
+      const a = h('a', { href: pr.url, target: '_blank', rel: 'noopener', style: 'color:#0969da;word-break:break-all' }, `取り込み依頼 #${pr.number}（状態：${label}）`);
+      sec.append(h('div', { class: 'meta', style: 'margin-top:4px' }, a));
+    }
+    const can = !pushing && !prSending && !st.dirty && !st.isDefaultBranch;
+    const pbtn = h('button', { class: 'btn' + (can ? ' primary' : ''), style: 'max-width:100%;white-space:normal' }, prSending ? '依頼を出しています…' : open ? '依頼の中身を更新する' : '本家に取り込み依頼を出す');
+    pbtn.disabled = !can;
+    pbtn.onclick = async () => {
+      if (!window.confirm(`本家（${st.upstreamRepo}）の持ち主に、この直しを取り込んでもらう依頼を出します。よろしいですか？`)) return;
+      prSending = true; fillRepoBox(box);
+      try {
+        const res = await fetch(API + '/__tuner/tool-pr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error);
+        setStatus(j.updated ? `取り込み依頼 #${j.number} の中身を更新しました` : `本家に取り込み依頼を出しました：#${j.number}`, 'ok');
+      } catch (e) { setStatus(e.message, 'err'); }
+      prSending = false; if (box.isConnected) fillRepoBox(box);
+    };
+    const row = h('div', { style: 'margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center' }, pbtn);
+    if (st.isDefaultBranch) row.append(h('span', { class: 'meta' }, '作業用のブランチで直したものだけ出せます'));
+    sec.append(row);
   }
   function renderRequests() {
     const r = openReq && requests.find(x => x.id === openReq && x.kind !== 'tool');
