@@ -408,7 +408,22 @@
     return new URL(String(config.overrides).replace(/^\.?\//, ''), document.baseURI).href;   // 見つからないときは、ページと同じ階層に置く前提
   }
   const liveUrls = css => css.replace(/(mask-image:\s*url\(")([^"]+)("\))/g, (m, a, u, c) => { try { return a + new URL(u, cssBaseUrl()).href + c; } catch { return m; } });
+  // AI への依頼欄の下に、いま調整中（未保存）の値を出し続ける。動かす・大きさ・余白を変えるたびに更新（Enter で送ると一緒に渡る）
+  let askNoteRaf = 0;
+  function updateAskNote() {
+    if (askNoteRaf) return;
+    askNoteRaf = requestAnimationFrame(() => {
+      askNoteRaf = 0;
+      const box = $('.asknote'); if (!box) return;
+      let t = '';
+      try { const tg = askTarget(); t = tg && !tg.kind ? unsavedNote(tg.selector) : ''; } catch {}
+      t = t.replace(/^\s*（パネルで調整中・未保存：/, '').replace(/。画面幅.*$/s, '').trim();
+      box.style.display = t ? '' : 'none';
+      box.textContent = t ? '調整中：' + t : '';
+    });
+  }
   function applyLive() {
+    updateAskNote();
     if (!liveStyle) { liveStyle = document.createElement('style'); liveStyle.id = '__dt-live'; }
     if (!liveStyle.isConnected) document.body.append(liveStyle);
     const changed = Object.entries(tokenValues).filter(([n, v]) => pageTokens[n] !== v);
@@ -499,6 +514,7 @@
           <div class="askhead"><div class="askto"></div><button class="askpin" title="ページ上の要素をクリックすると、① ② と番号を付けて文章に入れます（何個でも）">＋ 要素を指す</button></div>
           <div class="askrefs"></div>
           <textarea class="asktext" rows="7" placeholder="AI に指示（Enterで送る／Shift+Enterで改行）"></textarea>
+          <div class="asknote" style="display:none"></div>
           <div class="askrow"><span class="aistate"></span><button class="asksend" title="AI に送る">AI に送る</button></div>
         </div>
         <input class="author" placeholder="お名前（保存の記録用）">
@@ -648,6 +664,7 @@
     .att button{position:absolute;top:-6px;right:-6px;width:16px;height:16px;padding:0;border-radius:50%;border:1px solid #57606a;background:#fff;color:#24292f;font-size:11px;line-height:1;cursor:pointer}
     .bimgs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.bimgs img{width:56px;height:56px;object-fit:cover;border-radius:5px;border:1px solid #d0d7de;cursor:zoom-in;display:block}
     textarea.attover{outline:2px dashed #8250df}
+    .asknote{font-size:11.5px;line-height:1.45;color:#1f6feb;background:#eef4ff;border-radius:6px;padding:4px 7px;margin:4px 0 0;max-height:4.4em;overflow:auto;word-break:break-all}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
     .aistate{font-size:10px;color:#8250df;font-weight:700}
     .notice{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -1132,7 +1149,7 @@
     else if (tab === 'tool') renderToolRequests();
     else renderRequests();
     $('.ask').style.display = tab === 'tool' ? 'none' : '';   // ツール改善タブは専用の欄で送る
-    updateFooter(); updateWidth(); updateAskTo(); syncSlidePin();
+    updateFooter(); updateWidth(); updateAskTo(); syncSlidePin(); updateAskNote();
     renderLayers();
   }
 
@@ -1171,6 +1188,14 @@
     };
     syncRange();
     text.addEventListener('change', () => { onChange(text.value.trim()); syncRange(); });
+    // 打っている途中も、数として読める間は逐一ページに反映する（Enter・欄を出る前から見た目が変わる）
+    text.addEventListener('input', e => { if (e.isComposing) return; const v = text.value.trim(); if (parseNum(v)) { onChange(v); syncRange(); } });
+    // Enter：確定して、未保存の調整があれば AI に送る（変換中・Shift+Enter は除く）
+    text.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      onChange(text.value.trim()); syncRange();
+      if (askSendFn) { e.preventDefault(); e.stopPropagation(); setTimeout(() => { const tg = askTarget(); if (tg && !tg.kind && unsavedNote(tg.selector)) askSendFn(); }, 0); }
+    });
     text.addEventListener('keydown', e => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       const { p, step } = info();
@@ -3664,7 +3689,12 @@
     const st = attState('__ask'), ui = attachUI(st, ta, m => setStatus(m, 'err'));
     ta.after(ui.strip); $('.askrow').prepend(ui.btn, ui.input);
     const send = async () => {
-      if (!ta.value.trim()) return;
+      if (!ta.value.trim()) {
+        // 欄が空でも、動かした・大きさを変えた・余白を変えた調整があれば、その値をそのまま AI に送る
+        const tg = askTarget();
+        if (!tg || tg.kind || !unsavedNote(tg.selector)) return;
+        ta.value = 'この調整で';
+      }
       const images = st.items.length ? await uploadAttach(st) : [];
       if (!images) return;
       const item = await postRequest(askTarget(), ta.value, media, images);
