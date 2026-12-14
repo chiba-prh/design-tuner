@@ -431,6 +431,95 @@
   }
   const liveUrls = css => css.replace(/(mask-image:\s*url\(")([^"]+)("\))/g, (m, a, u, c) => { try { return a + new URL(u, cssBaseUrl()).href + c; } catch { return m; } });
   // AI への依頼欄の下に、いま調整中（未保存）の値を出し続ける。動かす・大きさ・余白を変えるたびに更新（Enter で送ると一緒に渡る）
+  // ---------- ヘルプ（？ボタン／? キー／F1）：操作の一覧を、言葉で検索して調べる ----------
+  // [分類, 見出し, [手順…], ショートカット, 検索用の言い換え]。docs/features.md と実際の操作から書いている（機能を足したらここにも足す）
+  const HELP = [
+    ['選ぶ', '要素を選ぶ（選択モード）', ['パネルの「選択モード」ボタンを押す（V キーでも切り替え）', 'ページの文字・画像・ブロックをクリックすると選ばれる', '選んだあとも続けて別の要素をクリックして選び直せる'], 'V', 'せんたく クリック 指定 えらぶ 選択 カーソル'],
+    ['選ぶ', '選択を外す', ['Esc を押す（選択モードはそのまま）', '何も選んでいないときにもう一度 Esc で選択モードも終わる'], 'Esc', '解除 はずす 取り消し やめる キャンセル'],
+    ['選ぶ', '複数をまとめて選ぶ（Shift＋クリック）', ['選択モードで Shift を押しながらクリック', '足す・外すが切り替わる', '選んだものをまとめて移動・削除・整列・グループにできる'], 'Shift＋クリック', '複数 まとめて 追加 いくつも 同時'],
+    ['選ぶ', '範囲を囲んで選ぶ（範囲選択）', ['「範囲選択」ボタン（Q キー）を押す', 'ページ上をドラッグして四角を描く', '当たった画像・文字がまとめて選ばれる', '選択を外すときは「選択解除」か Esc'], 'Q', '範囲 四角 囲む ドラッグ なげなわ まとめ'],
+    ['選ぶ', '親・子の要素を選ぶ', ['要素タブの「↑ 親要素を選ぶ」で、ひとつ外側のまとまりを選ぶ', '「↓ 子要素を選ぶ」で、中の要素に移る', '位置を動かさず続けて押せる'], '', '親 子 外側 内側 ブロック 入れ物 まとまり'],
+    ['選ぶ', '重なって選べない要素を選ぶ', ['選択モードで ⌘（Windows は Ctrl）を押しながらクリック', '押すたびに、重なっている奥の要素へ1つずつ進む', '画面に固定された帯（申し込みバーなど）の後ろも、これで選べる'], '⌘＋クリック', '後ろ 奥 重なり 選べない 隠れている 固定 帯 フッター 追従'],
+    ['選ぶ', '階層パネルで選ぶ', ['パネル上の「階層」ボタンを押す', 'ページの要素が入れ子の一覧で出る', '名前をクリックするとその要素を選べる'], '', 'レイヤー 一覧 ツリー 構造 階層'],
+    ['選ぶ', 'グループにまとめる', ['範囲選択などで複数を選ぶ', '⌘G（Ctrl+G）でグループにする', 'グループタブから、まとめて調整・AIへ依頼できる'], '⌘G', 'グループ まとめる 束ねる 色で囲む'],
+    ['動かす・変える', '要素を動かす', ['選んだ要素をドラッグ', '細かくは ←→↑↓ キー（Shift を押すと大きく動く）', '背景色の切り替わり位置や中央に近づくと、ピンクの線が出てカチッと止まる'], '← → ↑ ↓', '移動 位置 ずらす ドラッグ 動かせない 吸着 スナップ ガイド'],
+    ['動かす・変える', '大きさを変える', ['選ぶと四辺と四隅に持ち手が出る', 'ドラッグして大きさを変える（つかんだ反対側は動かない）', '画像は四隅で縦横比そのまま。Shift を押しながらで縦横を別々に', '辺は幅だけ・高さだけ変わる'], '', 'サイズ 拡大 縮小 幅 高さ リサイズ 小さく 大きく 縮められない'],
+    ['動かす・変える', '余白（すきま）を変える', ['選ぶと外側の余白（margin）がオレンジ、内側の余白（padding）が緑で見える', '要素タブの余白の欄に数字を入れる、またはスライダーを動かす', 'Alt＋クリックで複数の欄を選ぶと、同じ値を一度に入れられる'], '', '余白 すきま 隙間 padding margin パディング マージン 間隔 ゆとり あき'],
+    ['動かす・変える', '数値の欄の使い方', ['数字を打つと打っている途中からページに反映される', '↑↓キーで増減（Shift で10倍）', 'スライダーは ←→ キーで1つずつ。右端まで動かして離すと上限が広がる'], '↑ ↓', '数値 入力 スライダー 欄 px 数字 増やす 減らす'],
+    ['動かす・変える', '画像の中の写真だけを動かす（トリミング）', ['画像をダブルクリック', '枠はそのまま、中の写真だけをドラッグで動かせる', 'Enter・Esc・外をクリックで終わり'], 'ダブルクリック', 'トリミング 切り抜き 写真 位置 見える部分 クロップ 顔 中身 パン'],
+    ['動かす・変える', '回転させる', ['選ぶと枠の上に丸い持ち手が出る', 'ドラッグで回転（Shift で15°ずつ）', 'ダブルクリックで0°に戻る', '要素タブの「回転」欄に角度を入れてもよい'], '', '傾ける 角度 ぐるっと 斜め ローテーション'],
+    ['動かす・変える', '左右・上下を反転する', ['要素を選ぶ', '「よく使う」の反転ボタン、またはショートカット', 'もう一度押すと元に戻る'], 'Shift+H（左右）／Shift+V（上下）', 'ひっくり返す 反転 鏡 逆向き 向きを変える'],
+    ['動かす・変える', '重なり順を変える', ['要素タブの「最背面／背面へ／前面へ／最前面」を押す', 'ショートカットでも変えられる（Shift でいちばん後ろ／前）'], 'Ctrl+[ ／ Ctrl+]', '前面 背面 手前 奥 z-index ゼットインデックス 隠れる 上に出す 下に'],
+    ['動かす・変える', '複数をそろえる（整列）', ['範囲選択で複数を選ぶ', '要素タブの「整列」で、基準（選択範囲・基準の要素・親要素）を決める', '左・中央・右など、そろえたい向きを押す'], '', '揃える 整列 中央 等間隔 そろえる 右揃え 左揃え'],
+    ['動かす・変える', 'カードの並び順を入れ替える', ['同じ種類のカードのひとつを選ぶ', '「よく使う」の「並べ替え」で ← 前へ／後ろへ → を押す', 'ONにするとドラッグで挿入位置を選べる'], '', '順番 入れ替え 並べ替え 前後 カード 順序'],
+    ['文字・色・見た目', '文字を書き換える', ['文字をダブルクリックして、その場で直す', 'Enter で改行（Shift+Enter も）', '⌘Enter（Ctrl+Enter）か、枠の外をクリックで確定', 'HTML に直接書き込まれる'], 'ダブルクリック', 'テキスト 文章 編集 修正 打ち直す 誤字 文言 コピー'],
+    ['文字・色・見た目', '文字を新しく置く', ['「テキスト」ボタン（T キー）を押す', 'ページの置きたい所をクリックして日本語を打つ', '⌘Enter か枠の外をクリックで確定。空で Esc なら取りやめ'], 'T', 'テキスト 追加 新規 文字入れ ラベル'],
+    ['文字・色・見た目', 'フォント・文字サイズ・行間・色', ['要素を選び、要素タブの「よく使う」や「文字」の欄を変える', 'フォントは「このページで使っているフォント」が上に出る', 'フォントの種類・太さは PC・SP 共通で保存される', '色は打っている途中で反映（Enter 不要）'], '', '書体 フォント サイズ 大きさ 太字 太さ 行間 行の高さ 文字色 カラー'],
+    ['文字・色・見た目', '背景色・枠線・影', ['要素を選び、要素タブの「背景・形」や「よく使う」を開く', '枠線・塗りつぶし・影は「あり／なし」のボタンで切り替え', '影はずれ・ぼかし・広がり・色・濃さを動かせる'], '', '背景 枠 ボーダー 影 シャドウ 塗り 角丸 box-shadow border'],
+    ['文字・色・見た目', '背景の色の境目を動かす', ['背景が「上は白・下は色」のような帯のときに使う', '要素を選ぶと、境目に青い点線の持ち手（↕）が出る', '上下にドラッグして位置を変える'], '', 'グラデーション 境目 帯 背景色 切り替わり 線 ライン'],
+    ['文字・色・見た目', '線の太さを変える', ['吹き出しの線のような細い飾りを選ぶ', '「線の太さ」の欄で 0.5〜12px の間で変える'], '', '線 太さ 細い 太く 罫線 飾り 吹き出し'],
+    ['文字・色・見た目', 'ページの色をまとめて変える', ['全体タブの「このページで使っている色」を開く', '使用数順に並ぶので、1つ変えると、同じ色を使う所がまとめて変わる'], '', '配色 カラー テーマ 色 全部 一括'],
+    ['画像・削除', '画像を差し替える／置く', ['Finder の画像をページにドラッグ＆ドロップ', '画像の上に落とすと差し替え（HTML に直接書き込み）', 'ほかの所に落とすと仮に表示して、AIへの指示欄に「ここに置きたい」が入る'], 'ドラッグ＆ドロップ', '写真 画像 差し替え 入れ替え 置き換え アップロード 変更 ファイル'],
+    ['画像・削除', '要素を消す', ['要素を選ぶ', 'Delete（または Backspace）を押す', 'HTML から消えて、その場で保存される', '⌘Z で戻せる'], 'Delete', '削除 消す 取る 無くす 非表示 いらない'],
+    ['画像・削除', '見たままの表示で確認する', ['Shift+W で、枠や持ち手を消して仕上がりに近い見た目にする', 'もう一度押すと戻る', '動かしたあとは3秒だけ自動で枠を隠す'], 'Shift+W', '見た目 プレビュー 枠を消す 確認 きれいに 邪魔 ラベル 取っ手'],
+    ['画面の幅（スマホ・PC）', '「PC・SP共通／PCだけ／SPだけ」の切り替え', ['調整の欄の上で選ぶ（いまの画面幅が最初から選ばれる）', '「SPだけ」にすると、スマホ幅にだけ効く', '切り替えたとき見えない幅なら、スマホ窓が自動で開く'], '', 'スマホだけ PCだけ SP PC 共通 レスポンシブ 画面幅 ブレークポイント 影響範囲'],
+    ['画面の幅（スマホ・PC）', '端末表示：画面全体をスマホ・iPad の幅にする', ['パネル上の「端末」ボタン、または Shift+D', '幅（375・390・768 など）や高さを選ぶ・入力できる', '「画面に合わせる」で縮小して全体を見られる', 'もう一度押すと PC に戻る。PC と同じ操作で調整できる'], 'Shift+D', 'スマホ表示 モバイル iPad タブレット 検証ツール 幅を変える 実機 ディバイス デバイス'],
+    ['画面の幅（スマホ・PC）', 'スマホ・iPad表示を横に並べる', ['パネル上のボタンで、スマホ・iPad の窓を PC の横に出す', 'PC、スマホ、iPad のどれをスクロールしても、同じ場所へ付いてくる（「スクロール連動」で入り切り）', '窓の中の要素をクリックすると、自動で「端末表示」に切り替わる'], '', '並べる 同時 比較 スクロール連動 窓 プレビュー スマホ iPad 横並び'],
+    ['画面の幅（スマホ・PC）', '自動で切り替わるスライダーを調整する', ['スライダーの写真をクリックすると、そのスライドで止まる', '「◀ 前のスライド」「次のスライド ▶」で、ほかのスライドの同じ場所へ移る', '選択を外すと、また動き出す'], '', 'スライダー カルーセル スライド ファーストビュー FV 自動 切り替わる 消える 写真 止める 止まらない'],
+    ['AIに頼む', 'AIに依頼する', ['パネル下の欄に、直したいことを書く', 'Enter を2回続けて押すと送れる（Shift+Enter は改行）', '動かした・大きさを変えたなど、保存していない調整も一緒に届く', '欄の下に「調整中：…」と、一緒に送る値が出る'], 'Enter 2回', '依頼 送る 指示 お願い 頼む チャット 質問 AI クロード 相談 聞く'],
+    ['AIに頼む', '要素を指して依頼する', ['選択モードで要素をクリックすると、依頼の欄に【…】の印が入る', '「＋ 要素を指す」でも、選択モードを使わずに指せる', '続けて文章を書いて送る'], '', '指す 指定 ここを この要素 番号 ①'],
+    ['AIに頼む', '参考画像を付けて依頼する', ['依頼の欄に ⌘V で貼り付ける、またはドラッグ＆ドロップ', '「画像を添付」ボタンでも選べる', '6枚まで・1枚10MBまで（png・jpg・gif・webp）'], '⌘V', '画像 添付 スクリーンショット 参考 イメージ ペースト 貼る'],
+    ['AIに頼む', '依頼の状況を見る・続きを書く', ['「AIへの依頼」タブを開く', '状態（受付済み／修正中／順番待ち／確認待ち／完了）が見える', '依頼を開くと続きを書ける', '完了分をまとめて既読にするボタンで、新着の印を消せる'], '', '履歴 状況 ステータス 返信 完了 既読 進み具合 スレッド 新着 返事'],
+    ['AIに頼む', 'ツールそのものへの要望・不具合を送る', ['「ツール改善」タブを開く', '「こうしてほしい」「ここが動かない」を書いて送る', 'サイトの依頼とは別に、パネル自体を直す依頼になる', '直ったあと「GitHub に送る」ボタンで公開できる'], '', '要望 不具合 バグ 改善 使いにくい 動かない おかしい GitHub push'],
+    ['保存・戻す', '保存する', ['調整したあと、パネル下の保存ボタンを押す', '入力欄を触っていなければ Enter でも保存できる', '誰がいつ何を変えたかも記録される'], 'Enter／⌘S', '保存 セーブ 確定 書き込み 反映 しまう'],
+    ['保存・戻す', '元に戻す・やり直す', ['⌘Z（Windows は Ctrl+Z）で、調整・選択・画像の差し替えを戻す', 'Shift+⌘Z（Ctrl+Shift+Z／Ctrl+Y）でやり直し', 'パネルの「元に戻す」ボタンでも戻せる'], '⌘Z／Shift+⌘Z', '戻す 元に戻す 取り消し アンドゥ undo やり直し リドゥ redo 失敗 間違えた'],
+    ['保存・戻す', '保存しないで未保存の調整を AI に送る', ['調整したあと、依頼の欄に何か書く（空でもよい）', 'Enter を2回続けて押す', '保存しなくても、調整した値が依頼に付いて届く'], 'Enter 2回', '未保存 一緒に 値 位置を伝える 反映してほしい'],
+    ['パネル', 'パネルを動かす・幅を変える・しまう', ['上の帯をドラッグすると好きな位置へ動かせる（ダブルクリックで元の位置）', '端をドラッグで幅（下の端で高さ）を変える。ダブルクリックで元の幅', '「⇆」で左右の端に移動、「—」でたたむ'], '', 'パネル 位置 大きさ 邪魔 小さく 移動 閉じる たたむ 隠す 表示'],
+    ['パネル', '閉じるとき、未保存の調整があるとき', ['「保存して閉じる／保存せずに閉じる／キャンセル」から選ぶ', 'Esc でキャンセル、Enter で保存して閉じる'], '', '閉じる 終了 やめる 未保存 確認'],
+    ['パネル', 'ショートカット一覧', ['V：選択モード　Q：範囲選択　T：テキストを置く', 'Esc：選択を外す　Delete：消す　←→↑↓：動かす（Shift で10倍）', 'Shift+D：端末表示　Shift+W：見たまま表示　Shift+H／V：反転', '⌘Z：戻す　Shift+⌘Z：やり直し　⌘G：グループ　⌘⇧A：選択を解除　⌘C：範囲選択の文字をコピー', 'Ctrl+[ ／ Ctrl+]：重なり順　？または F1：このヘルプ'], '? ／ F1', 'キー キーボード 一覧 ショートカット 早見表 操作 コマンド'],
+  ];
+  let helpOpen = false;
+  // ひらがなで打っても漢字の言葉に当たるように（読み → 漢字）
+  const HELP_YOMI = { もどす: ['戻'], もどる: ['戻'], しゃしん: ['写真'], がぞう: ['画像'], よはく: ['余白'], すきま: ['余白', 'すきま'], さくじょ: ['削除'], けす: ['消'], ほぞん: ['保存'], もじ: ['文字'], ぶんしょう: ['文章'], いろ: ['色'], おおきさ: ['大きさ', 'サイズ'], うごかす: ['動かす', '移動'], えらぶ: ['選'], かいてん: ['回転'], はんてん: ['反転'], はいけい: ['背景'], かげ: ['影'], せん: ['線'], ならべかえ: ['並べ'], いらい: ['依頼'], ようぼう: ['要望'], たんまつ: ['端末'], せいれつ: ['整列'], かさなり: ['重なり'], すまほ: ['スマホ'], ぐるーぷ: ['グループ'], ふぉんと: ['フォント'], たいとる: ['見出し'], みだし: ['見出し'], さしかえ: ['差し替え', '置き換え'], とりけし: ['取り消し', '戻'], きりぬき: ['トリミング', '切り抜き'], こうせい: ['構成'] };
+  const helpGroups = q => helpNorm(q).split(/\s+/).filter(Boolean).map(t => [t, ...(HELP_YOMI[t] || []).map(helpNorm)]);
+  // 検索用に、全角・半角、カタカナ・ひらがな、大文字・小文字をそろえる（1文字ずつ変えるので、文字の位置は変わらない）
+  const helpNorm = str => Array.from(String(str)).map(c => { let n = c.normalize('NFKC'); if (n.length !== c.length) n = c; n = n.toLowerCase(); const k = n.charCodeAt(0); return (k >= 0x30A1 && k <= 0x30F6) ? String.fromCharCode(k - 0x60) : n; }).join('');
+  function helpMark(text, terms) {
+    const nt = helpNorm(text), spans = [];
+    for (const t of terms) { for (let i = nt.indexOf(t); i >= 0; i = nt.indexOf(t, i + t.length)) spans.push([i, i + t.length]); }
+    if (!spans.length) return [TOPDOC.createTextNode(text)];
+    spans.sort((a, b) => a[0] - b[0]);
+    const out = []; let pos = 0;
+    for (const [a, b] of spans) { if (b <= pos) continue; const s0 = Math.max(a, pos); if (s0 > pos) out.push(TOPDOC.createTextNode(text.slice(pos, s0))); out.push(h('mark', {}, text.slice(s0, b))); pos = b; }
+    if (pos < text.length) out.push(TOPDOC.createTextNode(text.slice(pos)));
+    return out;
+  }
+  function renderHelp() {
+    const box = $('.helpbody'); if (!box) return;
+    const q = $('.helpq').value;
+    const groups = helpGroups(q), terms = groups.flat();
+    box.innerHTML = '';
+    const hit = HELP.filter(e => { const hay = helpNorm([e[1], e[2].join(' '), e[3], e[4], e[0]].join(' ')); return groups.every(g => g.some(t => hay.includes(t))); });
+    $('.helpcount').textContent = terms.length ? `${hit.length}件` : `全${HELP.length}件`;
+    if (!hit.length) { box.append(h('p', { class: 'helpnone' }, '見つかりませんでした。別の言葉（例：余白・戻す・写真）で試すか、見つからないときは「AIへの依頼」で聞いてください。')); return; }
+    let cat = '';
+    for (const e of hit) {
+      if (!terms.length && e[0] !== cat) { cat = e[0]; box.append(h('div', { class: 'helpcat' }, cat)); }
+      const card = h('div', { class: 'helpitem' });
+      const title = h('div', { class: 'helptitle' }); title.append(...helpMark(e[1], terms));
+      if (e[3]) title.append(h('kbd', {}, e[3]));
+      card.append(title);
+      const ol = h('ol', {}); for (const st of e[2]) { const li = h('li', {}); li.append(...helpMark(st, terms)); ol.append(li); }
+      card.append(ol);
+      box.append(card);
+    }
+  }
+  function setHelp(on) {
+    helpOpen = on; const p = $('.help'); if (!p) return;
+    p.style.top = ($('.panel > header').offsetHeight || 34) + 'px'; p.hidden = !on; $('.helpbtn').classList.toggle('on', on);
+    if (on) { $('.helpq').value = ''; renderHelp(); setTimeout(() => $('.helpq').focus(), 0); }
+    else { try { $('.helpq').blur(); window.focus(); } catch {} }
+  }
   // Enter 2回（0.6秒以内・間に他のキーなし）で AI に送る。1回目はヒントを出すだけ
   let enterAt = 0;
   const enterTwice = () => { const now = Date.now(), twice = now - enterAt < 600; enterAt = twice ? 0 : now; if (!twice) setStatus('もう一度 Enter で AI に送信', 'ok'); return twice; };
@@ -520,11 +609,16 @@
         <span class="width"></span>
         <button class="icon lyr" title="階層パネルを出す／しまう（ページの要素を入れ子の一覧で見る）">階層</button>
         <button class="icon devbtn" title="Chrome の検証ツールのように、画面全体をスマホ・iPad の幅に切り替えて調整する（Shift+D。もう一度押すと PC に戻る）">端末</button>
-        <button class="icon pvbtn" title="スマホ幅の画面を横に並べて、調整を同時に確認する（もう一度押すとしまう）"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg> スマホ・iPad表示</button>
+        <button class="icon pvbtn" title="スマホ幅の画面を横に並べて、調整を同時に確認する（もう一度押すとしまう）"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg> スマホ・iPad</button>
+        <button class="icon helpbtn" title="使い方を調べる（？ キー／F1）。言葉で検索できます">？</button>
         <button class="icon side" title="パネルを左右の端に移動（ドラッグで動かした位置も戻す）">⇆</button>
         <button class="icon min" title="たたむ">—</button>
       </header>
-      <div class="rs" data-e="l" title="ドラッグで幅を変える（ダブルクリックで元の幅）"></div><div class="rs" data-e="r" title="ドラッグで幅を変える（ダブルクリックで元の幅）"></div>
+      <div class="help" hidden>
+        <div class="helphead"><input class="helpq" type="text" placeholder="わからない操作を検索（例：余白・戻す・写真・スマホ）" spellcheck="false"><span class="helpcount"></span><button class="icon helpx" title="閉じる（Esc）">×</button></div>
+        <div class="helpbody"></div>
+      </div>
+      <div class="rs" data-e="l" title=""ドラッグで幅を変える（ダブルクリックで元の幅）"></div><div class="rs" data-e="r" title="ドラッグで幅を変える（ダブルクリックで元の幅）"></div>
       <div class="rs" data-e="b" title="ドラッグで高さを変える"></div><div class="rs" data-e="bl"></div><div class="rs" data-e="br"></div>
       <nav>
         <button data-tab="tokens">全体</button>
@@ -583,7 +677,7 @@
     .fab{position:fixed;bottom:16px;right:16px;pointer-events:auto;background:#1f6feb;color:#fff;border:0;border-radius:999px;
       padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;display:none}
     .fab.open{background:#fff;color:#1f6feb;box-shadow:0 0 0 2px #1f6feb inset,0 6px 18px rgba(0,0,0,.25)}
-    header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
+    header{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:10px 10px;border-bottom:1px solid #eaeef2;background:#f6f8fa;cursor:move;user-select:none;touch-action:none}
     header .icon{cursor:pointer}
     .dev{position:fixed;inset:0;background:#d5dae0;pointer-events:auto;display:flex;flex-direction:column}
     .dev[hidden]{display:none}
@@ -690,6 +784,12 @@
     .att button{position:absolute;top:-6px;right:-6px;width:16px;height:16px;padding:0;border-radius:50%;border:1px solid #57606a;background:#fff;color:#24292f;font-size:11px;line-height:1;cursor:pointer}
     .bimgs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.bimgs img{width:56px;height:56px;object-fit:cover;border-radius:5px;border:1px solid #d0d7de;cursor:zoom-in;display:block}
     textarea.attover{outline:2px dashed #8250df}
+    header .icon.helpbtn{font-weight:700;border:1px solid #d0d7de;border-radius:50%;width:20px;height:20px;padding:0;line-height:18px;font-size:12px}header .icon.helpbtn.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
+    .help{position:absolute;left:0;right:0;top:34px;bottom:0;background:#fff;z-index:60;display:flex;flex-direction:column}.help[hidden]{display:none}
+    .helphead{display:flex;align-items:center;gap:6px;padding:8px;border-bottom:1px solid #d0d7de}.helpq{flex:1;min-width:0;font-size:13px;padding:6px 8px;border:1px solid #1f6feb;border-radius:6px}.helpcount{font-size:11px;color:#57606a;white-space:nowrap}
+    .helpbody{flex:1;overflow:auto;padding:6px 10px 14px}.helpcat{font-size:11px;font-weight:700;color:#57606a;margin:12px 0 4px;border-bottom:1px solid #eaeef2}
+    .helpitem{margin:8px 0;padding:8px 10px;border:1px solid #eaeef2;border-radius:8px;background:#fafbfc}.helptitle{font-weight:700;font-size:13px;margin-bottom:4px}.helptitle kbd{margin-left:8px;font-size:11px;font-weight:400;background:#fff;border:1px solid #d0d7de;border-bottom-width:2px;border-radius:4px;padding:0 5px;white-space:nowrap}
+    .helpitem ol{margin:0;padding-left:18px;font-size:12px;line-height:1.55}.helpitem mark{background:#fff3a3;color:inherit;border-radius:2px}.helpnone{font-size:12.5px;line-height:1.7;color:#57606a;padding:14px 4px}
     .asknote{font-size:11.5px;line-height:1.45;color:#1f6feb;background:#eef4ff;border-radius:6px;padding:4px 7px;margin:4px 0 0;max-height:4.4em;overflow:auto;word-break:break-all}
     .asktext{width:100%;height:calc(7 * 1.45em + 10px);resize:vertical;line-height:1.45}
     .aistate{font-size:10px;color:#8250df;font-weight:700}
@@ -1051,6 +1151,10 @@
       if (rr.top < tr.top || rr.bottom > tr.bottom) ltree.scrollTop += rr.top - tr.top - tr.height / 2;
     }
   }
+  $('.helpbtn').onclick = () => setHelp(!helpOpen);
+  $('.helpx').onclick = () => setHelp(false);
+  $('.helpq').addEventListener('input', renderHelp);
+  $('.helpq').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); setHelp(false); } });
   $('.lyr').onclick = () => { layersOpen = !layersOpen; localStorage.setItem(LS + 'layers', layersOpen ? '1' : '0'); $('.lyr').classList.toggle('on', layersOpen); renderLayers(); };
   $('.lclose').onclick = () => { layersOpen = false; localStorage.setItem(LS + 'layers', '0'); $('.lyr').classList.remove('on'); renderLayers(); };
 
@@ -5377,6 +5481,7 @@
         return;
       }
     }
+    if (e.key === 'Escape' && helpOpen) { setHelp(false); return; }
     if (e.key === 'Escape' && textMode) { setTextMode(false); return; }
     if (e.key === 'Escape' && pickingForChat) { setPickingForChat(false); return; }
     if (e.key === 'Escape' && rangeMode) { rangeStart = null; setRangeMode(false); return; }
@@ -5442,7 +5547,9 @@
     }
     // Illustrator に合わせたキー：Q＝範囲選択（なげなわ）、⌘⇧A＝選択を解除、⌘G＝グループ
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (e.key === 'F1' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); setHelp(!helpOpen); return; }
     if (!collapsed && !typing && !editable && !e.isComposing) {
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); setHelp(!helpOpen); return; }
       if (plain && e.code === 'KeyT') { e.preventDefault(); e.stopPropagation(); setTextMode(!textMode); return; }
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); e.stopPropagation(); devToggle(); return; }
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyW') { e.preventDefault(); e.stopPropagation(); setAsIs(!asIs); return; }
