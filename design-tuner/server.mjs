@@ -775,9 +775,15 @@ async function handleApi(req, res, pathname) {
     if (st.dirty) return send(res, 409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' });
     if (st.upstream && !st.ahead) return send(res, 200, { ok: true, pushed: 0, message: '送るものはありません' });
     // 追跡先の無い新しいブランチでは pull できないので飛ばす
+    // GitHub 側に手元に無い変更があるときだけ取り込む。そのときも、本家から取り込んだ記録（マージ）は並べ直さずに残す（--rebase=merges）
     if (st.upstream) {
-      const pull = await git(st.dir, ['pull', '--rebase']);
-      if (pull.code !== 0) return send(res, 500, { error: '最新を取り込めませんでした: ' + pull.out.slice(-300) });
+      const fetched = await git(st.dir, ['fetch']);
+      if (fetched.code !== 0) return send(res, 500, { error: 'GitHub の最新を確かめられませんでした: ' + fetched.out.slice(-300) });
+      const behind = await git(st.dir, ['merge-base', '--is-ancestor', '@{u}', 'HEAD']);
+      if (behind.code !== 0) {
+        const pull = await git(st.dir, ['pull', '--rebase=merges']);
+        if (pull.code !== 0) { await git(st.dir, ['rebase', '--abort']); return send(res, 500, { error: '最新を取り込めませんでした（同じところを GitHub 側でも直しています。AI に「GitHub の最新とぶつかった」と伝えてください）: ' + pull.out.slice(-300) }); }
+      }
     }
     const push = await git(st.dir, st.upstream ? ['push'] : ['push', '-u', 'origin', st.branch]);
     if (push.code !== 0) return send(res, 500, { error: 'GitHub に送れませんでした: ' + push.out.slice(-300) });
