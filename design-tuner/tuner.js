@@ -463,7 +463,7 @@
     ['文字・色・見た目', 'ページの色をまとめて変える', ['全体タブの「このページで使っている色」を開く', '使用数順に並ぶので、1つ変えると、同じ色を使う所がまとめて変わる'], '', '配色 カラー テーマ 色 全部 一括'],
     ['画像・削除', '画像を差し替える／置く', ['Finder の画像をページにドラッグ＆ドロップ', '画像の上に落とすと差し替え（HTML に直接書き込み）', 'ほかの所に落とすと仮に表示して、AIへの指示欄に「ここに置きたい」が入る'], 'ドラッグ＆ドロップ', '写真 画像 差し替え 入れ替え 置き換え アップロード 変更 ファイル'],
     ['画像・削除', '要素を消す', ['要素を選ぶ', 'Delete（または Backspace）を押す', 'HTML から消えて、その場で保存される', '⌘Z で戻せる'], 'Delete', '削除 消す 取る 無くす 非表示 いらない'],
-    ['画像・削除', '見たままの表示で確認する', ['Shift+W で、枠や持ち手を消して仕上がりに近い見た目にする', 'もう一度押すと戻る', '動かしたあとは3秒だけ自動で枠を隠す'], 'Shift+W', '見た目 プレビュー 枠を消す 確認 きれいに 邪魔 ラベル 取っ手'],
+    ['画像・削除', '見たままの表示で確認する', ['Shift+W で、枠や持ち手を消して仕上がりに近い見た目にする', 'ボタンは選択モードの列の下の「表示」の行にある', 'もう一度押すと戻る', '動かしたあとは3秒だけ自動で枠を隠す'], 'Shift+W', '見た目 プレビュー 枠を消す 確認 きれいに 邪魔 ラベル 取っ手'],
     ['画面の幅（スマホ・PC）', '「PC・SP共通／PCだけ／SPだけ」の切り替え', ['調整の欄の上で選ぶ（いまの画面幅が最初から選ばれる）', '「SPだけ」にすると、スマホ幅にだけ効く', '切り替えたとき見えない幅なら、スマホ窓が自動で開く'], '', 'スマホだけ PCだけ SP PC 共通 レスポンシブ 画面幅 ブレークポイント 影響範囲'],
     ['画面の幅（スマホ・PC）', '端末表示：画面全体をスマホ・iPad の幅にする', ['パネル上の「端末」ボタン、または Shift+D', '幅（375・390・768 など）や高さを選ぶ・入力できる', '「画面に合わせる」で縮小して全体を見られる', 'もう一度押すと PC に戻る。PC と同じ操作で調整できる'], 'Shift+D', 'スマホ表示 モバイル iPad タブレット 検証ツール 幅を変える 実機 ディバイス デバイス'],
     ['画面の幅（スマホ・PC）', 'スマホ・iPad表示を横に並べる', ['パネル上のボタンで、スマホ・iPad の窓を PC の横に出す', 'PC、スマホ、iPad のどれをスクロールしても、同じ場所へ付いてくる（「スクロール連動」で入り切り）', '窓の中の要素をクリックすると、自動で「端末表示」に切り替わる'], '', '並べる 同時 比較 スクロール連動 窓 プレビュー スマホ iPad 横並び'],
@@ -895,6 +895,15 @@
     .inspect .ico{display:inline-flex;color:#57606a}
     .inspect.on{background:#e8f0fe;border-color:#1f6feb;color:#1f6feb;font-weight:700}
     .inspect.on .ico{color:#1f6feb}
+    .toolbtns{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;width:100%}
+    .asisrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;width:100%;border-top:1px dashed #d0d7de;margin-top:4px;padding-top:6px}
+    .asislbl{font-size:11px;color:#57606a;flex:none}
+    .asisbtn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 4px;cursor:pointer;font-size:12px;color:#1f2328;white-space:nowrap;max-width:100%}
+    .asisbtn kbd{font:10px Consolas,monospace;border:1px solid currentColor;border-radius:4px;padding:0 4px;opacity:.7}
+    .asistrack{position:relative;flex:none;width:28px;height:16px;border-radius:8px;background:#afb8c1;transition:background .15s}
+    .asistrack i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
+    .asisbtn.on .asistrack{background:#1f6feb}.asisbtn.on .asistrack i{left:14px}
+    .asisbtn.on{font-weight:700;color:#1f6feb}
     .toolhint{color:#8c959f;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
     .nav2{display:flex;gap:6px;margin-bottom:6px}.nav2 .btn{flex:1;white-space:nowrap}
     .ename{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:18px}
@@ -1450,15 +1459,18 @@
     '<path d="M8 8l6.5 2.4-2.9 1.2-1.2 2.9z" fill="currentColor" stroke-linejoin="round"/></svg>';
   function inspectTool() {
     return h('div', { class: 'tool' },
+     h('div', { class: 'toolbtns' },
       h('button', { class: 'inspect' + (selecting ? ' on' : ''), title: 'ページ内の要素を選んで調整（V キーで切り替え）', onclick: () => toggleSelecting() },
         h('span', { class: 'ico', html: INSPECT_ICON }), selecting ? '選択モード ON' : '選択モード', h('kbd', {}, 'V')),
       h('button', { class: 'inspect' + (rangeMode ? ' on' : ''), title: 'ページ上をドラッグして四角を描くと、当たった要素をまとめて選ぶ（Q キーで切り替え・Esc でやめる）', onclick: () => setRangeMode(!rangeMode) },
         h('span', { class: 'ico', html: RANGE_ICON }), rangeMode ? '範囲選択 ON' : '範囲選択', h('kbd', {}, 'Q')),
       h('button', { class: 'inspect' + (textMode ? ' on' : ''), title: 'ページをクリックして文字を置く（T キーで切り替え・Esc でやめる）。置いた文字は仮の表示で、指示欄に「AI への依頼」として入ります', onclick: () => setTextMode(!textMode) },
         h('span', { class: 'ico' }, 'T'), textMode ? 'テキスト ON' : 'テキスト', h('kbd', {}, 'T')),
-      h('button', { class: 'inspect' + (asIs ? ' on' : ''), title: '選択の枠・色づけ・つまみを消して、見たままの見た目で調整する（四隅の印だけ残ります）。Shift+W で切り替え。動かす・色を変えているあいだは、オフでも自動でこの表示になります', onclick: () => setAsIs(!asIs) },
-        h('span', { class: 'ico' }, '◻'), asIs ? '見たまま ON' : '見たまま', h('kbd', {}, '⇧W')),
-      h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc・⌘⇧A / Ctrl+Shift+A でも外せます）', onclick: () => clearSelection() }, '選択解除'),
+      h('button', { class: 'inspect', disabled: !selected, title: '選んでいる要素の選択を外す（Esc・⌘⇧A / Ctrl+Shift+A でも外せます）', onclick: () => clearSelection() }, '選択解除')),
+     h('div', { class: 'asisrow' },
+      h('span', { class: 'asislbl' }, '表示'),
+      h('button', { class: 'asisbtn' + (asIs ? ' on' : ''), role: 'switch', 'aria-checked': asIs ? 'true' : 'false', title: '選択の枠・色づけ・つまみを消して、見たままの見た目で調整する（四隅の印だけ残ります）。Shift+W で切り替え。動かす・色を変えているあいだは、オフでも自動でこの表示になります', onclick: () => setAsIs(!asIs) },
+        h('span', { class: 'asistrack' }, h('i', {})), asIs ? '見たまま ON' : '見たまま', h('kbd', {}, '⇧W'))),
       h('span', { class: 'toolhint' }, rangeMode ? 'ページ上をドラッグして四角で囲む（Optionで文字・画像だけ）／Q・Escでやめる' : selecting ? (selected && tab === 'element' ? 'クリックで選び直す・ドラッグ／←→↑↓で移動／Escで終わる' : 'ページ上の要素をクリックして選ぶ／Escでやめる') : (selected && tab === 'element' ? '選んだ要素：ドラッグ／←→↑↓で移動・ダブルクリックで文章' : '')));
   }
   const RANGE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
