@@ -71,12 +71,34 @@
       let top;
       if (el) { const r = el.getBoundingClientRect(); top = r.top + scrollY + Math.max(0, Math.min(1, d.progress)) * r.height; }
       else top = (d.ratio || 0) * Math.max(0, document.documentElement.scrollHeight - innerHeight);
-      scrollTo({ top, behavior: 'auto' });
+      syncUntil = Date.now() + 250; scrollTo({ top, behavior: 'auto' });
     };
+    // 窓の中をスクロールしたら、親（PC の画面とほかの窓）も同じセクションの同じ位置へ（親が受け取ったあと、連動 OFF なら何もしない）
+    let syncUntil = 0, scRaf = 0;
+    const myAnchor = () => {
+      const x = Math.round(innerWidth / 2);
+      let top = 0;
+      for (const e of document.elementsFromPoint(x, 2)) {
+        if (e === document.documentElement || e === document.body) continue;
+        const pos = getComputedStyle(e).position;
+        if (pos === 'fixed' || pos === 'sticky') top = Math.max(top, e.getBoundingClientRect().bottom);
+      }
+      const y = Math.min(Math.round(top) + 2, innerHeight - 1);
+      let el = document.elementsFromPoint(x, y).find(e => e !== document.documentElement && e !== document.body && !/^__dt-/.test(e.id)) || null;
+      for (; el && el !== document.body; el = el.parentElement) if (el.id || /^(SECTION|HEADER|FOOTER|ARTICLE)$/.test(el.tagName)) break;
+      const m = document.documentElement.scrollHeight - innerHeight, ratio = m > 0 ? Math.max(0, Math.min(1, scrollY / m)) : 0;
+      if (!el || el === document.body) return { selector: null, progress: 0, ratio };
+      const r = el.getBoundingClientRect();
+      return { selector: uniqueSelector(el), progress: r.height ? Math.max(0, Math.min(1, -r.top / r.height)) : 0, ratio };
+    };
+    addEventListener('scroll', () => {
+      if (scRaf || Date.now() < syncUntil || Date.now() < focusUntil) return;
+      scRaf = requestAnimationFrame(() => { scRaf = 0; if (Date.now() < syncUntil || Date.now() < focusUntil) return; try { parent.postMessage({ type: 'dt-pvscroll', ...myAnchor() }, location.origin); } catch {} });
+    }, { passive: true });
     addEventListener('message', e => {
       if (e.origin !== location.origin || e.source !== parent) return;
       const d = e.data || {};
-      if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector); else if (d.type === 'dt-scroll') syncScroll(d); else if (d.type === 'dt-scrollto') scrollTo({ top: d.y || 0, behavior: 'auto' });
+      if (d.type === 'dt-live') apply(d); else if (d.type === 'dt-focus') focusEl(d.selector); else if (d.type === 'dt-scroll') syncScroll(d); else if (d.type === 'dt-scrollto') { syncUntil = Date.now() + 250; scrollTo({ top: d.y || 0, behavior: 'auto' }); }
       else if (d.type === 'dt-mode') { selecting = true; document.documentElement.style.cursor = 'crosshair'; updBoxes(); }
       else if (d.type === 'dt-sel') { selSel = d.selector || null; selPath = d.path || null; selLabel = d.label || ''; updBoxes(); }
       else if (d.type === 'dt-hoverbox') { hoverSel = d.selector || null; updBoxes(); }
@@ -487,7 +509,7 @@
     </div></div>
     <div class="pv" hidden>
       <div class="pvh">
-        <div class="pvrow"><b>スマホ・iPad表示</b><span class="pvshow"></span><label class="pvsynclab" title="PC 側をスクロールすると、プレビューも同じセクションの同じ位置へ動く"><input type="checkbox" class="pvsync">スクロール連動</label><span class="pvscale"></span><button class="icon pvx" title="しまう">×</button></div>
+        <div class="pvrow"><b>スマホ・iPad表示</b><span class="pvshow"></span><label class="pvsynclab" title="PC の画面とスマホ・iPad の窓のどちらをスクロールしても、ほかも同じセクションの同じ位置へ動く"><input type="checkbox" class="pvsync">スクロール連動</label><span class="pvscale"></span><button class="icon pvx" title="しまう">×</button></div>
       </div>
       <div class="pvbody"><div class="pvdevs"></div></div>
       <div class="pvgrip" title="ドラッグで窓の高さ（縦）と、右側の画面の幅（横）を変える"></div><div class="pvdim"></div>
@@ -5743,8 +5765,21 @@
     const a = pvAnchor();
     for (const v of live) v.frame.contentWindow.postMessage({ type: 'dt-scroll', ...a }, location.origin);
   }
-  let pvRaf = 0;
-  window.addEventListener('scroll', () => { if (pvOpen && pvSync && !pvRaf) pvRaf = requestAnimationFrame(() => { pvRaf = 0; pvScrollSend(); }); }, { passive: true });
+  let pvRaf = 0, pvEchoUntil = 0;
+  // 窓（スマホ・iPad）のほうをスクロールしたとき：PC の画面と、ほかの窓を同じセクション・同じ位置へ
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data || e.data.type !== 'dt-pvscroll' || !pvOpen || !pvSync) return;
+    const v = pvShown().find(x => x.frame && x.frame.contentWindow === e.source);
+    if (!v) return;
+    const d = e.data; let el = null; try { el = d.selector && document.querySelector(d.selector); } catch {}
+    let top;
+    if (el) { const r = el.getBoundingClientRect(); top = r.top + window.scrollY + Math.max(0, Math.min(1, d.progress)) * r.height; }
+    else top = (d.ratio || 0) * Math.max(0, TOPDOC.documentElement.scrollHeight - window.innerHeight);
+    pvEchoUntil = Date.now() + 250;
+    window.scrollTo({ top, behavior: 'instant' });
+    for (const o of pvLive()) if (o !== v) o.frame.contentWindow.postMessage({ type: 'dt-scroll', selector: d.selector, progress: d.progress, ratio: d.ratio }, location.origin);
+  });
+  window.addEventListener('scroll', () => { if (pvOpen && pvSync && !pvRaf && Date.now() >= pvEchoUntil) pvRaf = requestAnimationFrame(() => { pvRaf = 0; pvScrollSend(); }); }, { passive: true });
   // プレビューを読み直す（同じスクロール位置に戻す：連動 ON なら親の位置、OFF ならその画面自身の位置）
   function pvReloadAll() {
     if (!pvOpen) return;
