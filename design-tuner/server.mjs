@@ -6,6 +6,7 @@
 //   --tool-from <url> … パネル（tuner.js・fonts.json）を別の場所から読む（例 http://127.0.0.1:5199。SSH トンネルで開発者の PC につなぐ）。
 //                       読めないときは手元のファイル。向こうで変わると、開いているパネルが自動で入れ替わる
 //   （--tool-from が無くても、手元の tuner.js・fonts.json が書き換わると、開いているパネルは自動で入れ替わる）
+//   design-tuner/data/fonts.json … そのサイト（その人）だけで使うフォントを足す。形式は fonts.json と同じ。更新で消えない
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -69,14 +70,35 @@ async function toolFile(name) {
 }
 // パネルの版（ファイルの更新時刻）。変わると、開いているパネルが自動で入れ替わる（手元の tuner.js を直接書き換えたときも）
 async function toolVersion() {
+  const dataVer = await dataFontsVer();
   if (TOOL_FROM) {
-    try { const r = await fetch(`${TOOL_FROM}/version`, { signal: AbortSignal.timeout(2500) }); if (r.ok) return (await r.text()).trim(); } catch {}
+    try { const r = await fetch(`${TOOL_FROM}/version`, { signal: AbortSignal.timeout(2500) }); if (r.ok) return (await r.text()).trim() + dataVer; } catch {}
   }
   const st = await Promise.all(['tuner.js', 'fonts.json'].map(f => fsp.stat(path.join(TOOL_DIR, f)).then(s => `${s.mtimeMs}:${s.size}`, () => '-')));
-  return 'local:' + st.join('|');
+  return 'local:' + st.join('|') + dataVer;
 }
+// data/fonts.json（そのサイトだけのフォント。更新で消えない）の版。あれば '|data:更新時刻:大きさ'、なければ空
+async function dataFontsVer() {
+  try { const s = await fsp.stat(path.join(DATA_DIR, 'fonts.json')); return `|data:${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}
+// フォント一覧：本体の fonts.json に、data/fonts.json（あれば・常に手元から）を合わせる。同じ family は data 側で置き換え（位置は本体のまま）、新しいものは末尾に足す
 async function loadFonts() {
-  try { return JSON.parse((await toolFile('fonts.json')).toString('utf8')); } catch { return []; }
+  let base = [];
+  try { base = JSON.parse((await toolFile('fonts.json')).toString('utf8')); } catch {}
+  let extra = [];
+  try {
+    const raw = await fsp.readFile(path.join(DATA_DIR, 'fonts.json'), 'utf8');
+    const j = JSON.parse(raw);
+    if (!Array.isArray(j)) throw new Error('配列ではありません');
+    extra = j;
+  } catch (e) { if (e.code !== 'ENOENT') console.warn(`[design-tuner] data/fonts.json を読めませんでした（本体のフォントだけ使います）: ${e.message}`); }
+  if (!extra.length) return base;
+  const out = base.slice();
+  for (const f of extra) {
+    const i = f && f.family ? out.findIndex(x => x && x.family === f.family) : -1;
+    if (i >= 0) out[i] = f; else out.push(f);
+  }
+  return out;
 }
 async function fileMtimes(...files) {
   const out = [];

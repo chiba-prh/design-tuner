@@ -32,6 +32,7 @@
   - `design-tuner/data/groups.json` … デザイナーさんが作ったグループ（`name`・`members`＝要素の CSS セレクタの一覧）
   - `design-tuner/data/changes.json` … 誰が・いつ・何を・どう変えたか
   - `design-tuner/data/requests.json` … デザイナーさんから AI への依頼（パネルで変えられないこと）
+  - `design-tuner/data/fonts.json` … そのサイト（その人）だけで使うフォントを足す。形式は `fonts.json` と同じ。更新で消えない
 
 ### トークンファイルの書式（パネルがこれを読みます）
 
@@ -277,5 +278,7 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 - **端末表示（Shift+D）**：画面全体をスマホ・iPad の幅に切り替えて調整するモード。調整パネルは親の画面、ページは iframe（URL に dt-device=1 が付く）。調整の書き込み先（tuner.css・changes.json・HTML）は PC のときと同じで、サーバーの仕組みは変わらない。
 
 - 調整パネルでは、Enter＝保存、⌘Enter＝選択中の要素に未保存の調整を付けた AI 依頼（依頼文が空のときは「この位置・大きさで」）。後者は保存せず、AI が反映します。
+
+- 「このフォントを選べるようにして」「フォントを足して」という依頼は、全員に足すべきフォント以外は、本体の `fonts.json` ではなく **`design-tuner/data/fonts.json`**（無ければ作る。本体と同じ配列で、`family`・`google`・`fallback` を書く）に足す。同じ `family` があれば data 側が優先される。書き換えると、開いているパネルが自動で入れ替わる。
 
 - フォントの種類・太さの依頼は、『PCだけ』『SPだけ』と明記がない限り全画面幅に反映する（パネルも、この3つは常に PC・SP 共通で保存する）。
