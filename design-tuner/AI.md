@@ -18,6 +18,8 @@
 | 「編集モード終わって」 | → 見張り（`req.mjs watch`）とサーバーを止める |
 | 「調整を本体CSSに統合して」「tuner.css を整理して」 | → [5. 統合](#5-統合) |
 | 「design-tuner を更新して」 | → [6. 更新](#6-更新) |
+| 「自分用にカスタムしたい」「design-tuner を自分用にしたい」 | → [7. 自分用にカスタム](#7-自分用にカスタム写しフォーク) |
+| 「本家の更新を取り込んで」 | → [7. 自分用にカスタム](#7-自分用にカスタム写しフォーク) の「本家の更新を取り込む」 |
 
 ---
 
@@ -229,6 +231,7 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 パネルの「ツール改善」タブから届く、**design-tuner（パネル・server.mjs など）自体**への要望・不具合。`list` に【ツール改善】と出る。サイトの HTML / CSS は直さない。**今動いている AI（あなた）がそのまま直す。**
 
 1. 本体のリポジトリ（https://github.com/chiba-prh/design-tuner ）の clone で直す。場所は `design-tuner/data/config.json` の `"toolRepo"`、無ければ `~/design-tuner-src`。
+   - 本家 chiba-prh/design-tuner に書き込めない人（`git push` が権限で通らない人）は、直す前に「7. 自分用にカスタム」で写しを用意する（直しが手元に残ったままにならないように）。
    - まだ無ければ `git clone https://github.com/chiba-prh/design-tuner.git ~/design-tuner-src` で用意する。あれば `git pull --rebase` で最新にする。
    - 作業フォルダの `design-tuner/` だけを直さない（更新で消えるため）。
 2. `start <id>` → clone の `design-tuner/` を直す → clone の `demo/` などで動かして確かめる。
@@ -268,6 +271,7 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 「最新にして」「GitHub から更新して」と言われたら、design-tuner を新しい版にする。
 
 1. 本体のリポジトリを最新にする：`~/design-tuner-src`（`design-tuner/data/config.json` の `"toolRepo"` があればそこ）が無ければ `git clone https://github.com/chiba-prh/design-tuner.git ~/design-tuner-src`、あれば `git pull --rebase`。この clone は「4-2. ツール改善」でもそのまま使う。
+   - `toolRepo` が自分用の写し（「7. 自分用にカスタム」で作ったもの）のときは、`git pull --rebase` の前に、本家の更新も取り込むか人に聞く（取り込むなら「7」の手順）。
 2. clone の `design-tuner/` の中身で、作業フォルダの `design-tuner/` を置き換える。ただし **`design-tuner/data/` は残す**（設定と記録が入っている）。
 3. 作業フォルダの CLAUDE.md / AGENTS.md の `<!-- design-tuner:start -->` 〜 `<!-- design-tuner:end -->` のブロックを、新しい AI.md「1. 導入」のブロックで置き換える。
 4. パネルのサーバー（server.mjs）が動いていれば起動し直す（自分で起動したものでなければ人に頼む）。見張り（`req.mjs watch`）も張り直す。
@@ -282,3 +286,31 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 - 「このフォントを選べるようにして」「フォントを足して」という依頼は、全員に足すべきフォント以外は、本体の `fonts.json` ではなく **`design-tuner/data/fonts.json`**（無ければ作る。本体と同じ配列で、`family`・`google`・`fallback` を書く）に足す。同じ `family` があれば data 側が優先される。書き換えると、開いているパネルが自動で入れ替わる。
 
 - フォントの種類・太さの依頼は、『PCだけ』『SPだけ』と明記がない限り全画面幅に反映する（パネルも、この3つは常に PC・SP 共通で保存する）。
+
+
+## 7. 自分用にカスタム（写し＝フォーク）
+
+「自分用にカスタムしたい」「design-tuner を自分用にしたい」と言われたら、この節を行う。
+
+**考え方（3段）**
+1. **そのサイトだけの設定**は `design-tuner/data/`（`config.json`・`fonts.json` など）に置く。更新しても消えない。まずはこれで足りるか考える。
+2. **機能そのものを変えたい人**は、本家 chiba-prh/design-tuner を自分の GitHub に写し（フォーク）、その写しで直す。本家には影響しない。
+3. **みんなに役立つ直し**だけ、本家に取り込み依頼（プルリクエスト）を出す。
+
+**写しの作り方**
+1. `gh auth status` で、gh が使えて GitHub にログイン済みか確かめる。無ければ、人に `gh auth login` を頼む（パスワードなどは自分で扱わない）。
+2. `gh repo fork chiba-prh/design-tuner --clone=false` で、自分の GitHub に写しを作る。
+3. 写しを clone する。場所は `~/design-tuner-<GitHubのユーザー名>` など、本家の clone（`~/design-tuner-src`）と分ける。
+4. その clone の中で `git remote add upstream https://github.com/chiba-prh/design-tuner.git` を実行する（本家を `upstream` として登録）。
+5. 使う作業フォルダの `design-tuner/data/config.json` に `"toolRepo": "その clone の場所"` を足す。以後「4-2. ツール改善」と「6. 更新」は、この写しで行われる。
+
+**本家の更新を取り込む**（「本家の更新を取り込んで」と言われたとき）
+1. 写しの clone で `git fetch upstream` → `git merge upstream/main`。
+2. ぶつかったら（同じ場所を本家と自分の両方が直している）、どちらを残すか人に確認する。**勝手に自分の直しを捨てない。**
+3. 人の了承を得てから `git push`（写しへ）。
+4. 「6. 更新」の2〜4で、作業フォルダの `design-tuner/` に配る（`data/` は残す）。
+
+**本家に取り込み依頼を出す**
+1. 写しの直しのうち、**全員に役立つものだけ**を選ぶ。そのサイトだけの設定は含めない。
+2. 本家の最新（`upstream/main`）から、ブランチを分けて、そのブランチに選んだ直しだけを載せる。
+3. 出す前に、内容を人に見せて確認する。了承されたら `gh pr create --repo chiba-prh/design-tuner` で依頼を出す。
