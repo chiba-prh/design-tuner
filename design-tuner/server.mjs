@@ -13,6 +13,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { exec, spawn } from 'node:child_process';
 
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -391,6 +392,204 @@ async function toolRepoState() {
 let incomingCache = { repo: '', at: 0, data: null };
 // 他のサイトから勝手に押されないよう、push はこのパネル（localhost）からだけ受け付ける
 const fromLocal = req => { const o = req.headers.origin; return !o || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o); };
+
+// ---------- パネルの更新（本体リポジトリの最新を、このサイトの design-tuner/ に反映する） ----------
+// 「GitHub でマージした直し」を、(1)手元の本体リポジトリ (2)このサイトの design-tuner/ の順に取り込む。data/ には触らない。
+// ボタン1つで済ませるためのもので、AI.md「6. 更新」の 1・2・4 と同じことをする（CLAUDE.md の案内ブロックの置き換えと見張りの張り直しは AI が行う）
+const SELF_FILE = fileURLToPath(import.meta.url);
+const hashBuf = b => crypto.createHash('sha1').update(b).digest('hex');
+const STARTED_HASH = hashBuf(fs.readFileSync(SELF_FILE)); // 起動したときの server.mjs（今のファイルと違えば、入れ替えが残っている）
+const RESTART_EXIT = 75;                                   // 見張り役の子が「起動し直して」と親に伝える終了コード
+const IS_CHILD = process.env.DESIGN_TUNER_CHILD === '1';
+const TOOL_REPO_URL = 'https://github.com/chiba-prh/design-tuner.git';
+const realPath = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+let updating = false;
+let updFetch = null; // fetch の結果だけ60秒キャッシュ（siteFiles・serverStale・dirty は毎回計算）
+const sameFile = async (a, b) => { try { const [x, y] = await Promise.all([fsp.readFile(a), fsp.readFile(b)]); return x.equals(y); } catch { return false; } };
+function runNode(nodeArgs, timeout = 20000) {
+  return new Promise(resolve => {
+    let out = '', done = false;
+    const finish = code => { if (!done) { done = true; clearTimeout(t); resolve({ code, out: out.trim() }); } };
+    const child = spawn(process.execPath, nodeArgs, { windowsHide: true });
+    const t = setTimeout(() => { child.kill(); finish(-1); }, timeout);
+    child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+    child.on('error', e => { out += e.message; finish(-1); });
+    child.on('close', finish);
+  });
+}
+// パネルを別の場所から読んでいるとき・パネルが本体リポジトリの中にあるときは、更新ボタンは使えない
+function updateSupported(dir) {
+  if (TOOL_FROM) return false;
+  if (fs.existsSync(dir)) { const r = realPath(dir), t = realPath(TOOL_DIR); if (t === r || t.startsWith(r + path.sep)) return false; }
+  return true;
+}
+// 取り込み元（写しなら本家 upstream、そうでなければ origin）のブランチ
+async function updateSourceRef(dir, remote) {
+  for (const b of ['main', 'master']) if ((await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${b}`])).code === 0) return `${remote}/${b}`;
+  return '';
+}
+async function updateFetchInfo(dir) {
+  const up = await git(dir, ['remote', 'get-url', 'upstream']);
+  const fork = up.code === 0 && !!up.out;
+  const remote = fork ? 'upstream' : 'origin';
+  const url = fork ? up.out : (await git(dir, ['remote', 'get-url', 'origin'])).out;
+  const base = { fork, remote, sourceRepo: repoFromUrl(url), behind: 0, needsMerge: false, commits: [], ref: '' };
+  const fe = await git(dir, ['fetch', remote], 45000);
+  if (fe.code !== 0) return { ...base, error: fe.out.slice(-200) || 'GitHub に接続できませんでした' };
+  const ref = await updateSourceRef(dir, remote);
+  if (!ref) return { ...base, error: `${remote} に main が見つかりません` };
+  const cnt = await git(dir, ['rev-list', '--count', '--no-merges', `HEAD..${ref}`]);
+  const anc = await git(dir, ['merge-base', '--is-ancestor', ref, 'HEAD']);
+  const log = await git(dir, ['log', '--no-merges', '--format=%s', '-10', `HEAD..${ref}`]);
+  return { ...base, ref, behind: cnt.code === 0 ? parseInt(cnt.out, 10) || 0 : 0, needsMerge: anc.code === 1, commits: log.code === 0 ? log.out.split('\n').filter(Boolean) : [] };
+}
+// 本体リポジトリの design-tuner/（data/ 以外）のうち、このサイトのコピーと中身が違う／無いファイル。server.mjs は最後
+async function updateSiteFiles(dir) {
+  const ls = await git(dir, ['ls-files', '-z', 'design-tuner']);
+  const out = [];
+  for (const f of ls.out.split('\0').filter(Boolean)) {
+    const rel = f.replace(/^design-tuner\//, '');
+    if (rel === f || rel.startsWith('data/')) continue;
+    const src = path.join(dir, f);
+    if (!fs.existsSync(src)) continue;
+    if (!(await sameFile(src, path.join(TOOL_DIR, rel)))) out.push(rel);
+  }
+  return out.sort((a, b) => (a === 'server.mjs') - (b === 'server.mjs') || a.localeCompare(b));
+}
+const serverIsStale = async () => { try { return hashBuf(await fsp.readFile(SELF_FILE)) !== STARTED_HASH; } catch { return false; } };
+async function toolUpdateInfo(refresh) {
+  const dir = await toolRepoDir();
+  if (!updateSupported(dir)) return { supported: false };
+  const serverStale = await serverIsStale();
+  if (!fs.existsSync(path.join(dir, '.git'))) return { supported: true, exists: false, serverStale };
+  let f = !refresh && updFetch && updFetch.dir === dir && Date.now() - updFetch.at < 60000 ? updFetch.data : null;
+  if (!f) { f = await updateFetchInfo(dir); if (!f.error) updFetch = { dir, at: Date.now(), data: f }; }
+  const dirty = (await git(dir, ['status', '--porcelain'])).out.split('\n').filter(Boolean).length;
+  const info = { supported: true, exists: true, fork: f.fork, sourceRepo: f.sourceRepo, behind: f.behind, needsMerge: f.needsMerge, commits: f.commits,
+    siteFiles: await updateSiteFiles(dir), serverStale, dirty };
+  if (f.error) info.error = f.error;
+  return info;
+}
+const guideBlock = s => { const m = String(s).match(/^<!-- design-tuner:start -->[\s\S]*?^<!-- design-tuner:end -->/m); return m ? m[0] : ''; };
+const readOr = async p => { try { return await fsp.readFile(p, 'utf8'); } catch { return ''; } };
+// 戻り値は [HTTP ステータス, 本文]
+async function toolUpdateRun() {
+  const dir = await toolRepoDir();
+  if (!updateSupported(dir)) return [400, { error: 'この起動の仕方では、パネルの更新は使えません' }];
+  if (ai.running) return [409, { error: 'AI が作業中です。終わってから押してください' }];
+  // 本体リポジトリが無ければ用意する（フォルダだけ既にあるときは触らない）
+  if (!fs.existsSync(path.join(dir, '.git'))) {
+    if (fs.existsSync(dir)) return [409, { error: `本体を置く場所（${dir}）に、git ではないフォルダが既にあります。触っていません。AI に頼んでください` }];
+    await fsp.mkdir(path.dirname(dir), { recursive: true });
+    const cl = await git(path.dirname(dir), ['clone', TOOL_REPO_URL, dir], 180000);
+    if (cl.code !== 0) return [500, { error: 'GitHub から本体を取得できませんでした: ' + cl.out.slice(-300) }];
+    console.log(`[パネルの更新] 本体を用意しました ${dir}`);
+  }
+  if ((await git(dir, ['status', '--porcelain'])).out.split('\n').filter(Boolean).length) return [409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' }];
+  const branch = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).out;
+  const f = await updateFetchInfo(dir);
+  updFetch = null;
+  if (f.error) return [500, { error: 'GitHub の最新を確かめられませんでした: ' + f.error }];
+  let merged = 0;
+  if (f.fork) {
+    if (f.needsMerge) {
+      const mg = await git(dir, ['merge', '--no-edit', f.ref], 120000);
+      if (mg.code !== 0) {
+        await git(dir, ['merge', '--abort']);
+        if (/CONFLICT|Automatic merge failed/i.test(mg.out)) return [409, { error: '同じところを本家と自分の両方が直していて、自動では取り込めませんでした。AI に「本家の更新を取り込んで」と頼んでください' }];
+        return [500, { error: '本家の更新を取り込めませんでした: ' + mg.out.slice(-300) }];
+      }
+      merged = f.behind;
+    }
+  } else if (f.needsMerge) {
+    if (branch !== 'main' && branch !== 'master') return [409, { error: `いま本体は ${branch} ブランチです。AI に「main に戻して最新にして」と頼んでください` }];
+    const canFF = (await git(dir, ['merge-base', '--is-ancestor', 'HEAD', f.ref])).code === 0; // 手元に未送信の直しが無い
+    if (canFF) {
+      const mg = await git(dir, ['merge', '--ff-only', f.ref]);
+      if (mg.code !== 0) return [500, { error: '最新を取り込めませんでした: ' + mg.out.slice(-300) }];
+    } else {
+      const rb = await git(dir, ['rebase', '--rebase-merges', f.ref], 120000);
+      if (rb.code !== 0) { await git(dir, ['rebase', '--abort']); return [409, { error: '最新を取り込めませんでした（同じところを GitHub 側でも直しています。AI に「GitHub の最新とぶつかった」と伝えてください）: ' + rb.out.slice(-300) }]; }
+    }
+    merged = f.behind;
+  }
+  // 配る前に、本体の server.mjs が壊れていないか確かめる
+  const srcServer = path.join(dir, 'design-tuner', 'server.mjs');
+  if (!fs.existsSync(srcServer)) return [500, { error: '本体に design-tuner/server.mjs がありません。何もコピーしていません' }];
+  const chk = await runNode(['--check', srcServer]);
+  if (chk.code !== 0) return [500, { error: '本体の server.mjs に誤りがあるため、何もコピーしていません: ' + chk.out.slice(-300) }];
+  const files = await updateSiteFiles(dir);
+  const guideBefore = guideBlock(await readOr(path.join(TOOL_DIR, 'AI.md')));
+  // 上書き前の中身を data/backup/tool_<日時>/ に残してからコピー（途中で失敗したら戻す）
+  const d = new Date(), p2 = n => String(n).padStart(2, '0');
+  const bdir = path.join(DATA_DIR, 'backup', `tool_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`);
+  const done = [];
+  try {
+    for (const rel of files) {
+      const dest = path.join(TOOL_DIR, rel), src = path.join(dir, 'design-tuner', rel);
+      const had = fs.existsSync(dest);
+      if (had) { await fsp.mkdir(path.dirname(path.join(bdir, rel)), { recursive: true }); await fsp.copyFile(dest, path.join(bdir, rel)); }
+      done.push({ rel, had });
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      const tmp = dest + '.upd-tmp';
+      await fsp.copyFile(src, tmp);
+      try { await fsp.chmod(tmp, (await fsp.stat(src)).mode & 0o777); } catch {}
+      await fsp.rename(tmp, dest);
+    }
+  } catch (e) {
+    for (const x of done.reverse()) {
+      try {
+        const dest = path.join(TOOL_DIR, x.rel);
+        if (x.had) { await fsp.copyFile(path.join(bdir, x.rel), dest); } else await fsp.rm(dest, { force: true });
+        await fsp.rm(dest + '.upd-tmp', { force: true });
+      } catch {}
+    }
+    return [500, { error: 'パネルのファイルを入れ替えられませんでした（元に戻しました）: ' + String(e.message || e) }];
+  }
+  const guideChanged = guideBlock(await readOr(path.join(TOOL_DIR, 'AI.md'))) !== guideBefore;
+  const restarting = await serverIsStale();
+  console.log(`[パネルの更新] ${files.length}ファイルを入れ替え（本家から ${merged}件）${restarting ? '・サーバーを起動し直します' : ''}`);
+  return [200, { ok: true, updated: files.length, files, merged, restarting, guideChanged }];
+}
+function sendUpdateResult(res, r) {
+  if (r[0] === 200 && r[1].restarting) res.once('finish', () => setTimeout(restartServer, 300));
+  return send(res, r[0], r[1]);
+}
+// 同じポートで起動し直す。元のプロセスは待受を閉じて、子（実際に配信する）の見張り役として残る
+//   （Claude Code のバックグラウンドタスクや端末で、元のプロセスが終わるとタスク終了扱いになるため）。
+//   子は、次に起動し直しが必要になったら終了コード 75 で終わるだけ。元のプロセスが同じ引数で立て直す（プロセスが増えない）
+function restartServer() {
+  clearTimeout(ai.timer);
+  if (IS_CHILD) process.exit(RESTART_EXIT);
+  const raw = process.argv.slice(2), childArgs = [];
+  for (let i = 0; i < raw.length; i++) {
+    const a = raw[i];
+    if (/^--port=/.test(a) || /^--no-open(=|$)/.test(a)) continue;
+    if (a === '--port') { if (raw[i + 1] && !raw[i + 1].startsWith('--')) i++; continue; }
+    childArgs.push(a);
+  }
+  childArgs.push('--no-open', '--port', String(port));
+  let child = null, stopping = false;
+  const spawnChild = () => {
+    child = spawn(process.execPath, [SELF_FILE, ...childArgs], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: { ...process.env, DESIGN_TUNER_CHILD: '1' }, windowsHide: true });
+    child.on('exit', code => {
+      if (stopping) process.exit(0);
+      if (code === RESTART_EXIT) spawnChild(); else process.exit(code == null ? 1 : code);
+    });
+  };
+  const stop = sig => {
+    if (stopping) return;
+    stopping = true;
+    if (!child) process.exit(0);
+    try { child.kill(sig); } catch {}
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  server.close(() => spawnChild());
+  if (server.closeAllConnections) server.closeAllConnections();
+}
+if (IS_CHILD) process.on('disconnect', () => process.exit(0)); // 元のプロセスが強制終了されても残らない
 
 async function aiMode() { const c = await loadConfig(); return ['claude', 'off'].includes(c.autoAI) ? c.autoAI : 'monitor'; }
 async function watching() {
@@ -800,14 +999,63 @@ async function handleApi(req, res, pathname) {
     const refresh = new URL(req.url, 'http://x').searchParams.get('refresh') === '1';
     const c = incomingCache;
     if (!refresh && c.repo === repo && Date.now() - c.at < 60000) return send(res, 200, c.data);
-    const r = await gh(st.dir, ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '20', '--json', 'number,title,url,createdAt,author,headRepositoryOwner,headRefName,isDraft'], 30000);
+    const r = await gh(st.dir, ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '20', '--json', 'number,title,url,createdAt,author,headRepositoryOwner,headRefName,isDraft,headRefOid,mergeable'], 30000);
     let data;
     let list = null;
     if (r.code === 0) { try { list = JSON.parse(r.out); } catch {} }
     if (!list) data = { incoming: true, repo, prs: [], ghError: r.out.slice(-200) || '一覧を読み取れませんでした' };
-    else data = { incoming: true, repo, prs: list.map(p => ({ number: p.number, title: p.title, url: p.url, createdAt: p.createdAt, author: (p.author && p.author.login) || '', from: (p.headRepositoryOwner && p.headRepositoryOwner.login) || '', branch: p.headRefName, draft: !!p.isDraft })) };
+    else data = { incoming: true, repo, prs: list.map(p => ({ number: p.number, title: p.title, url: p.url, createdAt: p.createdAt, author: (p.author && p.author.login) || '', from: (p.headRepositoryOwner && p.headRepositoryOwner.login) || '', branch: p.headRefName, draft: !!p.isDraft, headSha: p.headRefOid || '', mergeable: p.mergeable || '' })) };
     incomingCache = { repo, at: Date.now(), data };
     return send(res, 200, data);
+  }
+  if (pathname === '/__tuner/tool-update' && req.method === 'GET') {
+    return send(res, 200, await toolUpdateInfo(new URL(req.url, 'http://x').searchParams.get('refresh') === '1'));
+  }
+  if (pathname === '/__tuner/tool-update' && req.method === 'POST') {
+    if (!fromLocal(req)) return send(res, 403, { error: 'forbidden' });
+    if (updating) return send(res, 409, { error: 'いま更新しています。終わるまでお待ちください' });
+    updating = true;
+    let r;
+    try { r = await toolUpdateRun(); }
+    catch (e) { r = [500, { error: String(e.message || e) }]; }
+    finally { updating = false; updFetch = null; }
+    return sendUpdateResult(res, r);
+  }
+  // 届いた取り込み依頼を本家にマージして、続けてこのサイトのパネルにも反映する（本家を直接使っているパネルだけ）
+  if (pathname === '/__tuner/tool-pr-merge' && req.method === 'POST') {
+    if (!fromLocal(req)) return send(res, 403, { error: 'forbidden' });
+    let body;
+    try { body = await readBody(req); } catch { return send(res, 400, { error: '依頼の形が正しくありません' }); }
+    const number = Number(body.number), headSha = String(body.headSha || '');
+    if (!Number.isInteger(number) || number <= 0 || !/^[0-9a-f]{40}$/i.test(headSha)) return send(res, 400, { error: '依頼の番号か中身の印が正しくありません。「確認し直す」を押してからやり直してください' });
+    if (!updateSupported(await toolRepoDir())) return send(res, 400, { error: 'この起動の仕方では、取り込みは使えません' });
+    const st = await toolRepoState();
+    if (!st.exists) return send(res, 400, { error: '本体がまだこの PC にありません。先に「パネルに反映する」を押してください' });
+    if (st.fork) return send(res, 400, { error: '写し（フォーク）からは取り込めません。取り込みは本家の持ち主が GitHub で行います' });
+    if (!st.originRepo) return send(res, 400, { error: '本体の GitHub の場所が分かりません' });
+    if (updating) return send(res, 409, { error: 'いま更新しています。終わるまでお待ちください' });
+    updating = true;
+    let r;
+    try {
+      // マージする前に断る（マージだけ済んで反映に失敗する状態を減らす）
+      if (ai.running) return send(res, 409, { error: 'AI が作業中です。終わってから押してください' });
+      if (st.dirty) return send(res, 409, { error: 'AI がまだ直している途中です（コミットしていない変更があります）' });
+      if (!st.isDefaultBranch) return send(res, 409, { error: `いま本体は ${st.branch} ブランチです。AI に「main に戻して」と頼んでください` });
+      const mg = await gh(st.dir, ['pr', 'merge', String(number), '--repo', st.originRepo, '--merge', '--match-head-commit', headSha.toLowerCase()], 90000);
+      incomingCache = { repo: '', at: 0, data: null };
+      if (mg.code !== 0) {
+        const o = mg.out;
+        const msg = /head branch was modified|match-head-commit|head commit|Head branch/i.test(o) ? '一覧を見たあとに中身が変わりました。もう一度「中身を見る」で確かめてください'
+          : /not have permission|permission|Resource not accessible|must have (admin|write)|not authorized|HTTP 403/i.test(o) ? 'この GitHub アカウントには本家に取り込む権限がありません（持ち主に頼んでください）'
+          : /conflict|not mergeable|cannot be cleanly/i.test(o) ? 'ほかの直しとぶつかっていて取り込めません。AI に相談してください'
+          : '取り込めませんでした: ' + o.slice(-300);
+        return send(res, 409, { error: msg });
+      }
+      console.log(`[パネルの更新] 取り込み依頼 #${number} を本家にマージしました`);
+      try { r = await toolUpdateRun(); } catch (e) { r = [500, { error: String(e.message || e) }]; }
+    } finally { updating = false; updFetch = null; }
+    if (r[0] !== 200) return send(res, 200, { ok: false, merged: true, error: r[1].error });
+    return sendUpdateResult(res, [200, { ...r[1], merged: true, mergedCount: r[1].merged }]);
   }
   if (pathname === '/__tuner/tool-pr' && req.method === 'GET') {
     const st = await toolRepoState();

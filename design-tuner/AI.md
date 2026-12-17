@@ -270,6 +270,8 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 
 「最新にして」「GitHub から更新して」と言われたら、design-tuner を新しい版にする。
 
+（人はパネルの「ツール改善」タブ →「本家の直しを反映する」（写しのパネルは「パネルの更新」）→「パネルに反映する」ボタンでも、下の 1・2・4 と同じことができる。3 の案内ブロックの置き換えと見張りの張り直しは、ボタンでは行わないので AI が行う。本家を直接使うパネルでは、届いた取り込み依頼の「取り込んで反映する」で、GitHub でのマージもまとめて行える。）
+
 1. 本体のリポジトリを最新にする：`~/design-tuner-src`（`design-tuner/data/config.json` の `"toolRepo"` があればそこ）が無ければ `git clone https://github.com/chiba-prh/design-tuner.git ~/design-tuner-src`、あれば `git pull --rebase`。この clone は「4-2. ツール改善」でもそのまま使う。
    - `toolRepo` が自分用の写し（「7. 自分用にカスタム」で作ったもの）のときは、`git pull --rebase` の前に、本家の更新も取り込むか人に聞く（取り込むなら「7」の手順）。
 2. clone の `design-tuner/` の中身で、作業フォルダの `design-tuner/` を置き換える。ただし **`design-tuner/data/` は残す**（設定と記録が入っている）。
