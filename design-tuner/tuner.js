@@ -660,7 +660,7 @@
     <div class="rboxes"></div>
     <div class="rangebox"></div>
     <div class="mboxes"></div>
-    <div class="box hover"></div>
+    <div class="box hover"></div><div class="box lhover"><span class="tag"></span></div>
     <div class="sel-margin"></div><div class="sel-padding"></div><div class="box sel"><span class="tag"></span></div>
     <div class="bands"></div>
     <div class="rh"><b data-h="t"></b><b data-h="r"></b><b data-h="b"></b><b data-h="l"></b><i data-h="tl"></i><i data-h="tr"></i><i data-h="br"></i><i data-h="bl"></i><s class="rot" data-h="rot" title="ドラッグで回転（Shift で15°ずつ・ダブルクリックで0°に戻す）"></s><span class="rhsize"></span></div>
@@ -736,8 +736,8 @@
     .lhint{color:#8c959f;font-size:10px;margin-right:auto}
     .ltree{overflow:auto;flex:1;padding:4px 0}
     .lrow{display:flex;align-items:center;gap:2px;height:24px;padding-right:8px;cursor:pointer;white-space:nowrap;border-left:3px solid transparent}
-    .lrow:hover{background:#f3f6fa}
     .lrow.sel{background:#ddeafd;border-left-color:#1f6feb;font-weight:700}
+    .lrow:hover{background:#ffe3c7;border-left-color:#e8590c}   /* ページ側の枠（.lhover）と同じ色 */
     .lrow.anc>.lname{color:#1f6feb}
     .lrow.ref{box-shadow:inset 0 0 0 1px #c9b6f5}
     .ltog{width:16px;flex:none;text-align:center;color:#8c959f;font-size:10px}
@@ -987,6 +987,9 @@
     .box.drop{border:2px dashed #8250df;background:rgba(130,80,223,.08)}
     .box.drop .tag{position:absolute;left:-2px;top:-22px;background:#8250df;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap}
     .hover{outline:2px dashed #1f6feb;background:rgba(31,111,235,.06)}
+    .lhover{outline:2px solid #e8590c;background:rgba(255,146,43,.25)}   /* 階層の行にカーソルを合わせた要素。選択の青と見分けがつく色（.lrow:hover と同じ） */
+    .lhover .tag{position:absolute;left:-2px;top:-22px;background:#e8590c;color:#fff;font:11px/1.6 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap}
+    .lhover.low .tag{top:0}
     .sel{outline:2px solid #1f6feb}
     :host(.dt-clean) .sel,:host(.dt-clean) .mbox,:host(.dt-clean) .mbox.mkey{outline:none;background:none}
     :host(.dt-clean) .sel .tag,:host(.dt-clean) .mbox span,:host(.dt-clean) .mbox.mkey b,:host(.dt-clean) .rhsize,:host(.dt-clean:not(.dt-shade)) .sel-margin,:host(.dt-clean:not(.dt-shade)) .sel-padding,:host(.dt-clean) .hover{display:none!important}
@@ -1125,7 +1128,31 @@
     if (r.bottom < 0 || r.top > PW.innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     renderAll(); updateBoxes();
   }
+  // 階層の行にカーソルを合わせた要素を、行と同じ色でページに示す（選択用の点線枠 .hover はパネル上でマウスが動くと消えるので、別の枠にする。見たまま表示でも出す）
+  const lHoverBox = $('.lhover');
+  let lHoverEl = null;
+  function showLayerHover(el, name) {
+    lHoverEl = el;
+    const r = el && el.isConnected ? el.getBoundingClientRect() : null;
+    if (!r || !(r.width || r.height)) { lHoverEl = null; lHoverBox.style.display = 'none'; return; }
+    if (name) lHoverBox.querySelector('.tag').textContent = name;
+    place(el, lHoverBox);
+    lHoverBox.classList.toggle('low', r.top < 24);   // 画面の上端に近いときは、名前を枠の内側に出す
+    // パネルと階層の上には重ねない（行が読めなくなるため、その部分を切り抜く）。名前は隠れていない所から出す
+    const b = lHoverBox.getBoundingClientRect(), tag = lHoverBox.querySelector('.tag');
+    const covers = ovlHost.ownerDocument !== document ? [] : [panel, layersEl].map(x => x.getBoundingClientRect()).filter(q => q.width && q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top - 22).sort((m, n) => m.left - n.left);
+    let x = Math.max(0, b.left);
+    for (const q of covers) if (x > q.left - 12 && x < q.right) x = q.right + 4;
+    const hidden = covers.length > 0 && x >= b.right;   // 全部パネルの下に隠れる要素は、切り抜かずに枠だけ重ねて場所を示す
+    lHoverBox.style.background = hidden ? 'none' : '';
+    tag.style.display = hidden ? 'none' : '';
+    tag.style.left = covers.length ? (x - b.left) + 'px' : '';
+    const rect = (l, t, rr, bb) => `M${l} ${t}H${rr}V${bb}H${l}Z`;
+    lHoverBox.style.clipPath = covers.length && !hidden
+      ? `path(evenodd, "${rect(-9999, -9999, 99999, 99999)}${covers.map(q => rect(q.left - b.left, q.top - b.top, q.right - b.left, q.bottom - b.top)).join('')}")` : '';
+  }
   function renderLayers() {
+    showLayerHover(null);
     if (!layersOpen || collapsed) { placeLayers(); return; }
     placeLayers();
     $('.lyr').classList.toggle('on', layersOpen);
@@ -1155,8 +1182,8 @@
           renderLayers();
         };
         row.onclick = () => selectFromLayer(c);
-        row.onmouseenter = () => { const r = c.getBoundingClientRect(); if (r.width || r.height) place(c, hoverBox); };
-        row.onmouseleave = () => { hoverBox.style.display = 'none'; };
+        row.onmouseenter = () => showLayerHover(c, name);
+        row.onmouseleave = () => showLayerHover(null);
         ltree.append(row);
         if (c === selected) selRow = row;
         if (cOpen) walk(c, depth + 1);
@@ -5683,7 +5710,7 @@
       setZ(ctlSel, e.code === 'BracketRight' ? (e.shiftKey ? 'top' : 'up') : (e.shiftKey ? 'bottom' : 'down'));
     }
   }, true);
-  pageWinOn('scroll', () => requestAnimationFrame(updateBoxes), true);
+  pageWinOn('scroll', () => requestAnimationFrame(() => { updateBoxes(); if (lHoverEl) showLayerHover(lHoverEl); }), true);
   window.addEventListener('resize', () => { updateBoxes(); updateWidth(); });
   let skipUnloadWarn = false;
   window.addEventListener('beforeunload', e => { if (isDirty() && !skipUnloadWarn) { e.preventDefault(); e.returnValue = ''; } });
