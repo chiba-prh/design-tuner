@@ -322,3 +322,4 @@ node design-tuner/req.mjs close <id>          # 返事なしで「完了」
 1. 写しの clone で `git fetch upstream`。
 2. `git checkout --no-track -b <短い英小文字のブランチ名> upstream/main`（`--no-track` を付けて、送り先が本家にならないようにする）。
 3. 本家に入れたい直しだけを cherry-pick（または、そのブランチで直し直す）。そのサイトだけの設定は含めない。
+4. 依頼を出し終えたら（「写しを main に戻して、パネルも入れ直して」と言われたときも）、`git checkout main` で写しを普段のブランチに戻し、「6. 更新」の2で作業フォルダに配り直す。依頼用のブランチのままだと、自分だけの直しが入っていないパネルになる。
