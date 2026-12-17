@@ -740,7 +740,10 @@
     .lrow:hover{background:#ffe3c7;border-left-color:#e8590c}   /* ページ側の枠（.lhover）と同じ色 */
     .lrow.anc>.lname{color:#1f6feb}
     .lrow.ref{box-shadow:inset 0 0 0 1px #c9b6f5}
-    .ltog{width:16px;flex:none;text-align:center;color:#8c959f;font-size:10px}
+    .ltog{width:22px;flex:none;align-self:stretch;display:flex;align-items:center;justify-content:center;border-radius:5px;color:#57606a}
+    .ltog.has::before{content:'';border-style:solid;border-width:5px 0 5px 8px;border-color:transparent transparent transparent currentColor}   /* 開閉の矢印。文字の ▸▾ は小さく見えるので図形で描く */
+    .ltog.has.open::before{border-width:8px 5px 0;border-color:currentColor transparent transparent}
+    .ltog.has:hover{background:rgba(31,35,40,.12);color:#1f2328}
     .lname{overflow:hidden;text-overflow:ellipsis;min-width:0}
     .lname small{color:#8c959f;font-weight:400;margin-left:4px}
     .lrow.dim{opacity:.45}
@@ -1174,7 +1177,7 @@
         const cs = gcs(c);
         const row = h('div', { class: 'lrow' + (c === selected || multiSel.includes(c) ? ' sel' : '') + (path.has(c) && c !== selected ? ' anc' : '') + (refEls.has(c) ? ' ref' : '') + (cs.display === 'none' || cs.visibility === 'hidden' ? ' dim' : ''),
           style: `padding-left:${4 + depth * 12}px`, title: uniqueSelector(c) },
-          h('span', { class: 'ltog' }, cKids.length ? (cOpen ? '▾' : '▸') : ''),
+          h('span', { class: 'ltog' + (cKids.length ? ' has' : '') + (cOpen ? ' open' : ''), title: cKids.length ? (cOpen ? '中をたたむ' : '中を開く') : null }),
           h('span', { class: 'lname' }, name, sub ? h('small', {}, sub) : null));
         row.querySelector('.ltog').onclick = ev => {
           ev.stopPropagation();
